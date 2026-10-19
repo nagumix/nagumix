@@ -12,14 +12,16 @@ from the installed locked distributions, compare their hashes, and inspect
 actual native payloads rather than relying only on Python package metadata.
 
 Every packaged release requires a platform-specific inventory covering the
-application, Python, wxPython/wxWidgets, Pillow codecs, pillow-heif and its
-native libraries, packaging tools, hooks, runtimes, and installer components.
+application, Python, wxPython/wxWidgets, Pillow codecs, packaging tools, hooks,
+runtimes, installer components, and any optional codec actually included.
 Applicable notices and corresponding source, build, installation, or relinking
-material must accompany the release.
+material must accompany the release. The default Windows package excludes the
+optional HEVC/HEIF implementation and Microsoft runtime DLLs.
 
 Before publishing a package, replace the development marker in
-`assets/legal/RELEASE-SOURCE.txt` with the version, exact source commit, and a
-durable public URL for matching source. A moving default branch is not
+`assets/legal/RELEASE-SOURCE.txt` with the version, immutable release tag and a
+durable public URL for matching source. The accompanying SOURCE-MANIFEST.json
+must identify the exact source tree and archive; the public release record must
+map that tree to the actual public commit and tag. A moving default branch is not
 release-matched source. Source tests and a development checkout do not establish
 binary-license or codec-patent clearance.
-

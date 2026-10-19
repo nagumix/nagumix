@@ -21,8 +21,10 @@ Canceling the chooser leaves the canvas and selection unchanged. The command
 also remains available when images are already present. These instructions
 describe the current source; older executable builds may have different controls.
 
-- Drop common still-image formats, AVIF, HEIC/HEIF, or GIF files onto the
-  canvas. Loading progress and failures appear on the canvas.
+- Drop common still-image formats, AVIF, or GIF files onto the canvas. Source
+  environments can also decode HEIC/HEIF when the user has independently
+  supplied a compatible optional decoder; the default Windows package does not
+  include one. Loading progress and failures appear on the canvas.
 - Click an image to select it and drag to move it. White handles resize the
   visible frame while keeping the image scale fixed.
 - When a reduced frame hides part of an image, hover inside it and drag the

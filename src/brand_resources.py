@@ -8,6 +8,23 @@ import sys
 import wx
 
 
+def set_taskbar_identity():
+    """Keep Windows source launches separate from the Python host's taskbar group."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    try:
+        set_app_id = ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID
+        set_app_id.argtypes = [ctypes.c_wchar_p]
+        set_app_id.restype = ctypes.c_long
+        result = set_app_id("nagumix.canvas")
+        if result != 0:
+            logging.warning("Could not set NaguMIX taskbar identity: HRESULT %s", result)
+    except OSError as error:
+        logging.warning("Could not set NaguMIX taskbar identity: %s", error)
+
+
 def resource_path(relative):
     """Find a public asset in a source checkout or a collected frozen bundle."""
     relative = Path(relative)

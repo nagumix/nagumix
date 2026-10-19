@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adapted from WiX 7.0.0 HyperlinkSidebarTheme.xml.
+     Copyright (c) .NET Foundation and contributors. All rights reserved.
+     Licensed under the Microsoft Reciprocal License (MS-RL).
+     See assets/legal/third-party/WiX-7.0.0-LICENSE.txt. -->
+<Theme xmlns="http://wixtoolset.org/schemas/v4/thmutil">
+  <Font Id="0" Height="-15" Weight="400" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Font Id="1" Height="-28" Weight="600" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Font Id="2" Height="-20" Weight="400" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Font Id="3" Height="-13" Weight="400" Foreground="666666" Background="window">Segoe UI</Font>
+  <Font Id="4" Height="-15" Weight="400" Background="f8f4ef">Segoe UI</Font>
+
+  <!-- Coordinates and fonts are scaled by ThmUtil from the 96-DPI baseline. -->
+  <Window Width="720" Height="460" HexStyle="100a0000" FontId="0" Caption="#(loc.Caption)">
+    <Label X="0" Y="0" Width="180" Height="0" FontId="4" Visible="yes" />
+    <ImageControl X="30" Y="160" Width="120" Height="120" ImageFile="logo.png" Visible="yes" />
+    <Label X="220" Y="32" Width="-28" Height="40" FontId="1" DisablePrefix="yes" Visible="yes">#(loc.Title)</Label>
+    <Label Name="InstallVersion" X="220" Y="-30" Width="148" Height="20" FontId="3" DisablePrefix="yes" VisibleCondition="WixStdBAShowVersion">#(loc.InstallVersion)</Label>
+
+    <Page Name="Loading">
+      <Label Name="CheckingForUpdatesLabel" X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes" Visible="no" />
+    </Page>
+    <Page Name="Help">
+      <Label X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes">#(loc.HelpHeader)</Label>
+      <Label X="220" Y="144" Width="-28" Height="244" FontId="3" DisablePrefix="yes">#(loc.HelpText)</Label>
+      <Button Name="HelpCloseButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.HelpCloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Install">
+      <Label X="220" Y="96" Width="-28" Height="48" FontId="0" DisablePrefix="yes">#(loc.InstallMessage)</Label>
+      <Label X="220" Y="156" Width="-28" Height="26" FontId="0" DisablePrefix="yes">#(loc.InstallAccount)</Label>
+      <Label X="220" Y="196" Width="-28" Height="20" FontId="3" DisablePrefix="yes">#(loc.InstallPathLabel)</Label>
+      <!-- WiX edit boxes read their named variable, not formatted literal text.
+           ES_READONLY plus native horizontal scrolling permits selection/copy
+           of long paths. This display variable is never passed to the MSI. -->
+      <Editbox Name="NaguMIXInstallPath" X="220" Y="220" Width="-28" Height="32" FontId="3" HexStyle="00000800" TabStop="yes" />
+      <Hypertext Name="EulaHyperlink" X="220" Y="-128" Width="-28" Height="24" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.InstallLicenseLinkText)</Hypertext>
+      <Checkbox Name="EulaAcceptCheckbox" X="220" Y="-86" Width="-28" Height="28" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.InstallAcceptCheckbox)</Checkbox>
+      <Button Name="InstallUpdateButton" X="220" Y="284" Width="200" Height="24" TabStop="yes" FontId="0" EnableCondition="WixStdBAUpdateAvailable" HideWhenDisabled="yes">#(loc.UpdateButton)</Button>
+      <Button Name="OptionsButton" X="-244" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0" VisibleCondition="NOT WixStdBASuppressOptionsUI">
+        <Text>#(loc.InstallOptionsButton)</Text>
+        <ChangePageAction Page="Options" />
+      </Button>
+      <Button Name="InstallButton" X="-136" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">#(loc.InstallInstallButton)</Button>
+      <Button Name="InstallCancelButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.InstallCancelButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <!-- Standard options bindings retained; SuppressOptionsUI keeps this page
+         unreachable and fixed per-user scope disables both scope choices. -->
+    <Page Name="Options">
+      <Label X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes">#(loc.OptionsHeader)</Label>
+      <Label X="220" Y="144" Width="-28" Height="24" FontId="0">#(loc.OptionsLocationLabel)</Label>
+      <Editbox Name="InstallFolder" X="220" Y="176" Width="-136" Height="32" TabStop="yes" FontId="0" FileSystemAutoComplete="yes" />
+      <Button Name="BrowseButton" X="-28" Y="176" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.OptionsBrowseButton)</Text>
+        <BrowseDirectoryAction VariableName="InstallFolder" />
+      </Button>
+      <RadioButtons Name="WixStdBAScope">
+        <RadioButton X="220" Y="228" Height="28" Width="-28" Value="PerUser" EnableCondition="WixBundleAuthoredScope = 2 OR WixBundleAuthoredScope = 3" HideWhenDisabled="yes" FontId="0">#(loc.OptionsPerUserScopeText)</RadioButton>
+        <RadioButton X="220" Y="260" Height="28" Width="-28" Value="PerMachine" EnableCondition="WixBundleAuthoredScope = 2 OR WixBundleAuthoredScope = 3" HideWhenDisabled="yes" FontId="0">#(loc.OptionsPerMachineScopeText)</RadioButton>
+      </RadioButtons>
+      <Button Name="OptionsOkButton" X="-136" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.OptionsOkButton)</Text>
+        <ChangePageAction Page="Install" />
+      </Button>
+      <Button Name="OptionsCancelButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.OptionsCancelButton)</Text>
+        <ChangePageAction Page="Install" Cancel="yes" />
+      </Button>
+    </Page>
+    <Page Name="Progress">
+      <Label X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes">
+        <Text>#(loc.ProgressHeader)</Text>
+        <Text Condition="WixBundleAction = 2 OR WixBundleAction = 5">#(loc.ProgressLayoutHeader)</Text>
+        <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">#(loc.ProgressUninstallHeader)</Text>
+        <Text Condition="WixBundleAction = 8">#(loc.ProgressRepairHeader)</Text>
+      </Label>
+      <Label X="220" Y="152" Width="-28" Height="48" FontId="0" DisablePrefix="yes">#(loc.ProgressMessage)</Label>
+      <Label X="220" Y="220" Width="-28" Height="24" FontId="3" DisablePrefix="yes">#(loc.ProgressLabel)</Label>
+      <Label Name="OverallProgressPackageText" X="220" Y="248" Width="-28" Height="44" FontId="0" DisablePrefix="yes">#(loc.OverallProgressPackageText)</Label>
+      <Progressbar Name="OverallCalculatedProgressbar" X="220" Y="304" Width="-28" Height="20" />
+      <Button Name="ProgressCancelButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">#(loc.ProgressCancelButton)</Button>
+    </Page>
+    <Page Name="Modify">
+      <Label X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes">#(loc.ModifyHeader)</Label>
+      <Label X="220" Y="152" Width="-28" Height="64" FontId="0" DisablePrefix="yes">#(loc.ModifyMessage)</Label>
+      <Label X="220" Y="232" Width="-28" Height="64" FontId="3" DisablePrefix="yes">#(loc.ModifyPreservation)</Label>
+      <Button Name="ModifyUpdateButton" X="220" Y="320" Width="200" Height="24" TabStop="yes" FontId="0" EnableCondition="WixStdBAUpdateAvailable" HideWhenDisabled="yes">#(loc.UpdateButton)</Button>
+      <Button Name="RepairButton" X="-244" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.ModifyRepairButton)</Button>
+      <Button Name="UninstallButton" X="-136" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">#(loc.ModifyUninstallButton)</Button>
+      <Button Name="ModifyCancelButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.ModifyCancelButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Success">
+      <!-- WiX 7 BOOTSTRAPPER_ACTION values, including install=6, repair=8. -->
+      <Label X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes">
+        <Text>#(loc.SuccessHeader)</Text>
+        <Text Condition="WixBundleAction = 2">#(loc.SuccessLayoutHeader)</Text>
+        <Text Condition="WixBundleAction = 3">#(loc.SuccessUnsafeUninstallHeader)</Text>
+        <Text Condition="WixBundleAction = 4">#(loc.SuccessUninstallHeader)</Text>
+        <Text Condition="WixBundleAction = 5">#(loc.SuccessCacheHeader)</Text>
+        <Text Condition="WixBundleAction = 6">#(loc.SuccessInstallHeader)</Text>
+        <Text Condition="WixBundleAction = 7">#(loc.SuccessModifyHeader)</Text>
+        <Text Condition="WixBundleAction = 8">#(loc.SuccessRepairHeader)</Text>
+      </Label>
+      <Label X="220" Y="152" Width="-28" Height="100" FontId="0" DisablePrefix="yes">
+        <Text>#(loc.SuccessMessage)</Text>
+        <Text Condition="WixBundleAction = 6 OR WixBundleAction = 8">#(loc.SuccessInstallMessage)</Text>
+        <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">#(loc.SuccessUninstallMessage)</Text>
+      </Label>
+      <Label X="220" Y="300" Width="-28" Height="60" FontId="0" DisablePrefix="yes" VisibleCondition="WixStdBARestartRequired">
+        <Text>#(loc.SuccessRestartText)</Text>
+        <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">#(loc.SuccessUninstallRestartText)</Text>
+      </Label>
+      <Button Name="LaunchButton" X="-160" Y="-24" Width="124" Height="32" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.SuccessLaunchButton)</Button>
+      <Button Name="SuccessRestartButton" X="-160" Y="-24" Width="124" Height="32" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.SuccessRestartButton)</Button>
+      <Button Name="SuccessCloseButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.SuccessCloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Failure">
+      <Label X="220" Y="96" Width="-28" Height="34" FontId="2" DisablePrefix="yes">
+        <Text>#(loc.FailureHeader)</Text>
+        <Text Condition="WixBundleAction = 2">#(loc.FailureLayoutHeader)</Text>
+        <Text Condition="WixBundleAction = 3">#(loc.FailureUnsafeUninstallHeader)</Text>
+        <Text Condition="WixBundleAction = 4">#(loc.FailureUninstallHeader)</Text>
+        <Text Condition="WixBundleAction = 5">#(loc.FailureCacheHeader)</Text>
+        <Text Condition="WixBundleAction = 6">#(loc.FailureInstallHeader)</Text>
+        <Text Condition="WixBundleAction = 7">#(loc.FailureModifyHeader)</Text>
+        <Text Condition="WixBundleAction = 8">#(loc.FailureRepairHeader)</Text>
+      </Label>
+      <Hypertext Name="FailureMessageText" X="220" Y="152" Width="-28" Height="140" FontId="0" TabStop="yes" HideWhenDisabled="yes" />
+      <Hypertext Name="FailureLogFileLink" X="220" Y="312" Width="-28" Height="24" FontId="0" TabStop="yes" HideWhenDisabled="yes">#(loc.FailureHyperlinkLogText)</Hypertext>
+      <Label X="220" Y="350" Width="-28" Height="40" FontId="0" DisablePrefix="yes" VisibleCondition="WixStdBARestartRequired">#(loc.FailureRestartText)</Label>
+      <Button Name="FailureRestartButton" X="-160" Y="-24" Width="124" Height="32" TabStop="yes" FontId="0" HideWhenDisabled="yes">#(loc.FailureRestartButton)</Button>
+      <Button Name="FailureCloseButton" X="-28" Y="-24" Width="100" Height="32" TabStop="yes" FontId="0">
+        <Text>#(loc.FailureCloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+  </Window>
+</Theme>

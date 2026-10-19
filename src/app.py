@@ -6,6 +6,7 @@ from .main_frame import MainFrame
 from .settings_manager import SettingsManager
 from .native_style import AppearanceController
 from .branding import APP_NAME
+from .brand_resources import set_taskbar_identity
 from .runtime_paths import diagnostics_path, is_frozen
 import logging
 
@@ -40,6 +41,8 @@ class NaguMIXApp(wx.App):
 
         configure_logging()
         logging.info("%s started", APP_NAME)
+        # Set the Windows process identity before creating any native windows.
+        set_taskbar_identity()
 
         # Initialize settings manager (loads .ini, sets defaults, etc.)
         self.settings_manager = SettingsManager()

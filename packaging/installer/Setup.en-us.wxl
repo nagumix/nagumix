@@ -1,0 +1,78 @@
+<WixLocalization Culture="en-us" Language="1033" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="NaguMIX setup" />
+  <String Id="Title" Value="NaguMIX" />
+  <String Id="CheckingForUpdatesLabel" Value="Preparing setup" />
+  <String Id="UpdateButton" Value="Update" />
+  <String Id="InstallMessage" Value="Install NaguMIX to view and arrange your images." />
+  <String Id="InstallAccount" Value="For your Windows account." />
+  <String Id="InstallPathLabel" Value="Installation folder" />
+  <String Id="InstallMessageOptions" Value="Install NaguMIX for the current user." />
+  <String Id="InstallVersion" Value="Version [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="Stop this setup operation?" />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Updating the installed NaguMIX version" />
+  <String Id="HelpHeader" Value="NaguMIX setup commands" />
+  <String Id="HelpText" Value="Use /install, /repair or /uninstall.&#10;&#10;NoElevate=1 (default): no administrator prompts. NoElevate=0 allows the interactive Microsoft prerequisite. NaguMIX stays per-user.&#10;&#10;Requires Microsoft Visual C++ v14 Redistributable (x64), [NaguMIXRuntimeMinimum] or newer. Offline: obtain its signed installer from https://aka.ms/vc14/vc_redist.x64.exe. Install it first for offline, /quiet or /passive setup.&#10;&#10;/norestart: no restart. /log FILE: diagnostics. DesktopShortcut=1: personal desktop shortcut. Settings are retained on removal." />
+  <String Id="HelpCloseButton" Value="Close" />
+  <String Id="InstallLicenseLinkText" Value="&lt;a href=&quot;#&quot;&gt;License&lt;/a&gt;" />
+  <String Id="InstallAcceptCheckbox" Value="I accept the license terms" />
+  <String Id="InstallOptionsButton" Value="Options" />
+  <String Id="InstallInstallButton" Value="Install" />
+  <String Id="InstallCancelButton" Value="Cancel" />
+  <String Id="OptionsHeader" Value="Installation options" />
+  <String Id="OptionsLocationLabel" Value="Destination folder" />
+  <String Id="OptionsPerUserScopeText" Value="Current user" />
+  <String Id="OptionsPerMachineScopeText" Value="All users" />
+  <String Id="OptionsBrowseButton" Value="Browse" />
+  <String Id="OptionsOkButton" Value="OK" />
+  <String Id="OptionsCancelButton" Value="Cancel" />
+  <String Id="ProgressHeader" Value="Installing NaguMIX" />
+  <String Id="ProgressRepairHeader" Value="Repairing NaguMIX" />
+  <String Id="ProgressUninstallHeader" Value="Removing NaguMIX" />
+  <String Id="ProgressLayoutHeader" Value="Preparing files" />
+  <String Id="ProgressMessage" Value="Please wait while setup applies your changes." />
+  <String Id="ProgressLabel" Value="Current step" />
+  <String Id="OverallProgressPackageText" Value="Preparing" />
+  <String Id="ProgressCancelButton" Value="Cancel" />
+  <String Id="ModifyHeader" Value="Change NaguMIX" />
+  <String Id="ModifyMessage" Value="Repair the installation or remove NaguMIX from your account." />
+  <String Id="ModifyPreservation" Value="Your saved settings and images are kept when you remove NaguMIX." />
+  <String Id="ModifyRepairButton" Value="Repair" />
+  <String Id="ModifyUninstallButton" Value="Uninstall" />
+  <String Id="ModifyCancelButton" Value="Close" />
+  <String Id="SuccessHeader" Value="Setup finished" />
+  <String Id="SuccessCacheHeader" Value="Files prepared" />
+  <String Id="SuccessInstallHeader" Value="Installation complete" />
+  <String Id="SuccessInstallMessage" Value="Open NaguMIX from the Start menu." />
+  <String Id="SuccessMessage" Value="You can close setup." />
+  <String Id="SuccessLayoutHeader" Value="Files prepared" />
+  <String Id="SuccessModifyHeader" Value="Changes applied" />
+  <String Id="SuccessRepairHeader" Value="Repair finished" />
+  <String Id="SuccessUninstallHeader" Value="NaguMIX removed" />
+  <String Id="SuccessUninstallMessage" Value="Your saved settings and images have been kept. Shared Windows components remain installed." />
+  <String Id="SuccessUnsafeUninstallHeader" Value="Removal finished" />
+  <String Id="SuccessLaunchButton" Value="Open NaguMIX" />
+  <String Id="SuccessRestartText" Value="Restart Windows before opening NaguMIX." />
+  <String Id="SuccessUninstallRestartText" Value="Restart Windows to finish removal." />
+  <String Id="SuccessRestartButton" Value="Restart" />
+  <String Id="SuccessCloseButton" Value="Finish" />
+  <String Id="FailureHeader" Value="Setup could not finish" />
+  <String Id="FailureCacheHeader" Value="Download or verification failed" />
+  <String Id="FailureInstallHeader" Value="Installation stopped" />
+  <String Id="FailureLayoutHeader" Value="File preparation stopped" />
+  <String Id="FailureModifyHeader" Value="Changes stopped" />
+  <String Id="FailureRepairHeader" Value="Repair stopped" />
+  <String Id="FailureUninstallHeader" Value="Removal stopped" />
+  <String Id="FailureUnsafeUninstallHeader" Value="Removal stopped" />
+  <String Id="FailureHyperlinkLogText" Value="View the &lt;a href=&quot;#&quot;&gt;setup log&lt;/a&gt; for details." />
+  <String Id="FailureRestartText" Value="Restart Windows before retrying setup." />
+  <String Id="FailureRestartButton" Value="Restart" />
+  <String Id="FailureCloseButton" Value="Close" />
+  <String Id="FilesInUseTitle" Value="Close running applications" />
+  <String Id="FilesInUseLabel" Value="These applications have files open that setup needs to replace:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="Close the listed applications" />
+  <String Id="FilesInUseCloseRadioButton" Value="Close and restart the listed applications" />
+  <String Id="FilesInUseDontCloseRadioButton" Value="Keep them open; restart Windows later" />
+  <String Id="FilesInUseRetryButton" Value="Try again" />
+  <String Id="FilesInUseIgnoreButton" Value="Continue" />
+  <String Id="FilesInUseExitButton" Value="Stop setup" />
+</WixLocalization>

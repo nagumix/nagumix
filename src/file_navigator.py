@@ -641,7 +641,8 @@ class FileNavigator:
         entries = []
         for entry in directory_entries:
             name = entry.name
-            if os.path.splitext(name)[1].lower() not in self.SUPPORTED_EXTENSIONS:
+            if (self.is_appledouble(name)
+                    or os.path.splitext(name)[1].lower() not in self.SUPPORTED_EXTENSIONS):
                 continue
             full_path = entry.path
             try:
@@ -701,6 +702,11 @@ class FileNavigator:
         if windows_like:
             return ntpath.basename(value.replace("/", "\\"))
         return os.path.basename(value)
+
+    @classmethod
+    def is_appledouble(cls, path):
+        """Identify macOS metadata sidecars without filesystem access."""
+        return cls._basename(path).startswith("._")
 
     @classmethod
     def _alphabetical_name_key(cls, path):

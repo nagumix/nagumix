@@ -672,7 +672,14 @@ class CanvasPanel(wx.Panel):
 
     def accept_drop(self, x, y, filenames):
         """Capture a drop synchronously and schedule only bounded worker work."""
-        paths = list(filenames)
+        paths = []
+        for raw_path in filenames:
+            try:
+                path = os.fspath(raw_path)
+            except TypeError:
+                path = str(raw_path)
+            if not FileNavigator.is_appledouble(path):
+                paths.append(path)
         if not paths or self.file_navigator.is_shutdown:
             return False
         CanvasPanel.prepare_canvas_edit(self, "new images were dropped")
@@ -690,11 +697,7 @@ class CanvasPanel(wx.Panel):
 
         first_index = operation.total
         supported = self.file_navigator.SUPPORTED_EXTENSIONS
-        for offset, raw_path in enumerate(paths):
-            try:
-                path = os.fspath(raw_path)
-            except TypeError:
-                path = str(raw_path)
+        for offset, path in enumerate(paths):
             entry = DropEntry(
                 first_index + offset + 1,
                 path,
@@ -1596,6 +1599,13 @@ class CanvasPanel(wx.Panel):
             CanvasPanel.prepare_canvas_edit(self, "image order changed")
         self.image_objects.move_to_front(obj)
 
+    def remove_selected_object(self):
+        """Remove only the live selection through the shared canvas action."""
+        selected = self.get_selected_object()
+        if selected is None:
+            return False
+        return self.remove_image_object(selected)
+
     def remove_image_object(self, obj):
         """Remove one object by identity and clean object-scoped references."""
         if not self.image_objects.contains_object(obj):
@@ -1669,7 +1679,6 @@ class CanvasPanel(wx.Panel):
                     if hasattr(self.settings_manager, "get_object_info_position") else "center",
                     scale=dc.GetContentScaleFactor()
                     if hasattr(dc, "GetContentScaleFactor") else 1.0)
-                logging.debug(f"Drew image object {i}: {os.path.basename(img_obj.source_path)}")
             except Exception as e:
                 logging.error(f"Failed to draw image object {i}: {e}")
 
@@ -3355,6 +3364,14 @@ class CanvasPanel(wx.Panel):
         logging.debug(f"Key pressed: {keycode}, selected_object: {self.selected_object is not None}")
 
         if CanvasPanel._handle_animation_control_key(self, event):
+            return
+
+        if canvas_bindings.COMMAND_BINDINGS[
+                canvas_bindings.REMOVE_SELECTED_OBJECT_COMMAND].matches(event):
+            if CanvasPanel._frame_shortcut_has_canvas_focus(self):
+                CanvasPanel.remove_selected_object(self)
+            else:
+                event.Skip()
             return
 
         if canvas_bindings.ADD_IMAGES.matches(event):

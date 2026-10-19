@@ -1,0 +1,73 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?include $(var.GeneratedDirectory)/Runtime.wxi?>
+  <Package Name="NaguMIX" Manufacturer="NaguMIX" Version="$(var.AppVersion)"
+           UpgradeCode="25C0F1D9-A5B7-40CF-9402-42E4C4F91CA7" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer NaguMIX version is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="NaguMIXIcon" SourceFile="$(var.SourceRoot)/assets/icons/nagumix-app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NaguMIXIcon" />
+    <Property Id="DESKTOPSHORTCUT" Value="0" Secure="yes" />
+    <Property Id="MACHINE_NAGUMIX_INSTALLED">
+      <RegistrySearch Id="MachineNaguMIX" Root="HKLM" Bitness="always64" Type="raw"
+                      Key="Software\NaguMIX\Installer" Name="StartShortcut" />
+    </Property>
+    <Property Id="VCR_INSTALLED">
+      <RegistrySearch Id="VCInstalled" Root="HKLM" Bitness="always64" Type="raw"
+                      Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Installed" />
+    </Property>
+    <!-- Native MSI signatures compare file versions numerically, not as strings.
+         Registration AND all three versioned system files are required.
+         Reuse the directory locator ID for its file signature. At the exact
+         minimum MSI also compares language: these Microsoft DLLs use 1033.
+         Keep the true minimum; do not subtract a revision to bypass that check. -->
+    <Property Id="VCR_MSVCP">
+      <DirectorySearch Id="FindMSVCP" Path="[System64Folder]" Depth="0">
+        <FileSearch Name="msvcp140.dll" MinVersion="$(var.RuntimeMinimum)" Languages="1033" />
+      </DirectorySearch>
+    </Property>
+    <Property Id="VCR_VCRUNTIME">
+      <DirectorySearch Id="FindVCRuntime" Path="[System64Folder]" Depth="0">
+        <FileSearch Name="vcruntime140.dll" MinVersion="$(var.RuntimeMinimum)" Languages="1033" />
+      </DirectorySearch>
+    </Property>
+    <Property Id="VCR_VCRUNTIME1">
+      <DirectorySearch Id="FindVCRuntime1" Path="[System64Folder]" Depth="0">
+        <FileSearch Name="vcruntime140_1.dll" MinVersion="$(var.RuntimeMinimum)" Languages="1033" />
+      </DirectorySearch>
+    </Property>
+    <Launch Condition="REMOVE = &quot;ALL&quot; OR VersionNT64" Message="NaguMIX requires 64-bit Windows." />
+    <Launch Condition="NOT ALLUSERS" Message="This installer supports the current user only. All-users installation is unavailable." />
+    <Launch Condition="Installed OR NOT MACHINE_NAGUMIX_INSTALLED"
+            Message="Remove the existing all-users NaguMIX installation before installing for the current user. Setup will not change its scope." />
+    <Launch Condition="REMOVE = &quot;ALL&quot; OR (VCR_INSTALLED = &quot;#1&quot; AND VCR_MSVCP AND VCR_VCRUNTIME AND VCR_VCRUNTIME1)"
+            Message="A required Windows component is missing. Install Microsoft Visual C++ Redistributable (x64), version $(var.RuntimeMinimum) or newer, from https://aka.ms/vc14/vc_redist.x64.exe and try again." />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="NaguMIX" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartShortcut" Guid="F5FF65AA-11D2-4A7B-973B-C0B3BFCF2A94">
+        <Shortcut Id="StartNaguMIX" Name="NaguMIX" Target="[INSTALLFOLDER]NaguMIX.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="NaguMIXIcon">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="nagumix.canvas" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\NaguMIX\Installer" Name="StartShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="F01791A2-E0AC-4B49-A424-82F984363CDF" Condition="DESKTOPSHORTCUT = &quot;1&quot;">
+        <Shortcut Id="DesktopNaguMIX" Name="NaguMIX" Target="[INSTALLFOLDER]NaguMIX.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="NaguMIXIcon">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="nagumix.canvas" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\NaguMIX\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Application" Title="NaguMIX" Level="1">
+      <ComponentGroupRef Id="AcceptedPayload" />
+      <ComponentRef Id="StartShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+  </Package>
+</Wix>

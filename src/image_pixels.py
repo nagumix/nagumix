@@ -89,7 +89,7 @@ def _attach_source_identity(pixels, identity):
     return pixels
 
 
-def _gif_frame_metadata(source, path, frame_index):
+def _gif_frame_metadata(source, path, frame_index, *, source_identity=None):
     """Read GIF sequence metadata after Pillow has positioned the decoder."""
     frame_count = int(getattr(source, "n_frames", 1))
     if frame_count <= 1:
@@ -109,7 +109,11 @@ def _gif_frame_metadata(source, path, frame_index):
         frame_index=int(frame_index),
         duration_ms=duration_ms,
         logical_size=tuple(source.size),
-        source_identity=_source_file_identity(path),
+        source_identity=(
+            _source_file_identity(path)
+            if source_identity is None
+            else tuple(source_identity)
+        ),
         loop_count=loop_count,
     )
 
@@ -294,13 +298,13 @@ def load_source_pixels(path, *, apply_orientation=True, capture_animation=True):
     worker callers capture animated-GIF metadata; the legacy synchronous paint
     fallback can disable that sequence scan while still decoding frame zero.
     """
-    source_identity = source_file_identity(path)
-    suffix = os.path.splitext(os.fspath(path))[1].lower()
+    native_path = os.fspath(path)
+    suffix = os.path.splitext(native_path)[1].lower()
     is_heif = suffix in _HEIF_EXTENSIONS
     if is_heif and not _heif_decoder_available():
         raise OSError(
-            "HEIC/HEIF decoding is unavailable; install a pillow-heif wheel "
-            "with a libheif decoder"
+            "HEIC/HEIF decoding is unavailable; this build does not include "
+            "an optional third-party HEIF decoder"
         )
     if suffix == ".avif":
         if not _avif_decoder_available():
@@ -308,26 +312,34 @@ def load_source_pixels(path, *, apply_orientation=True, capture_animation=True):
                 "AVIF decoding is unavailable in this Pillow build; install "
                 "a Pillow wheel with libavif support (Pillow 11.3 or newer)"
             )
-    with Image.open(path) as source:
-        if not is_heif:
-            source.seek(0)
-        animation_metadata = (
-            _gif_frame_metadata(source, path, 0)
-            if (capture_animation
-                and getattr(source, "format", None) == "GIF")
-            else None
-        )
-        heif_orientation = (
-            source.info.get("original_orientation")
-            if is_heif and getattr(source, "format", None) == "HEIF"
-            else None
-        )
-        pixels = normalize_source_pixels(
-            source,
-            apply_orientation=apply_orientation,
-            orientation_override=heif_orientation,
-        )
-    final_identity = source_file_identity(path)
+    # Keep one handle for both identity reads and decoding. Some SMB providers
+    # return contradictory results for separate path-level metadata queries
+    # even while an already-open file remains readable and unchanged.
+    with open(native_path, "rb") as stream:
+        source_identity = source_file_identity(
+            native_path, os.fstat(stream.fileno()))
+        with Image.open(stream) as source:
+            if not is_heif:
+                source.seek(0)
+            animation_metadata = (
+                _gif_frame_metadata(
+                    source, native_path, 0, source_identity=source_identity)
+                if (capture_animation
+                    and getattr(source, "format", None) == "GIF")
+                else None
+            )
+            heif_orientation = (
+                source.info.get("original_orientation")
+                if is_heif and getattr(source, "format", None) == "HEIF"
+                else None
+            )
+            pixels = normalize_source_pixels(
+                source,
+                apply_orientation=apply_orientation,
+                orientation_override=heif_orientation,
+            )
+        final_identity = source_file_identity(
+            native_path, os.fstat(stream.fileno()))
     if final_identity != source_identity:
         pixels.close()
         raise OSError("the source changed while it was decoded")

@@ -47,6 +47,9 @@ class Binding:
 
 ADD_IMAGES_LABEL = "Add Images..."
 ADD_IMAGES = Binding("O", ("Primary",))
+REMOVE_SELECTED_OBJECT_COMMAND = "remove_selected_object"
+# Command identity stays independent of its default key for future remapping.
+COMMAND_BINDINGS = {REMOVE_SELECTED_OBJECT_COMMAND: Binding("Delete")}
 QUIT = (Binding("Esc", ignored_modifiers=("Ctrl", "Command", "Alt", "Shift")),
         Binding("X", ignored_modifiers=("NonPrimary", "Alt", "Shift")))
 

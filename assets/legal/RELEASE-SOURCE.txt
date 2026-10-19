@@ -1,12 +1,16 @@
 NaguMIX source information
 
-Build status: development checkout; not a release
+Application version: 0.5.0
 Public application source repository: https://github.com/nagumix/nagumix
-Release version: not applicable
-Release commit: not recorded
-Release-matched source URL: not established
+Release source tag: v0.5.0
+Release-matched source URL:
+https://github.com/nagumix/nagumix/tree/v0.5.0
 
-RELEASE GATE: A packaging/release process must replace this file with the
-released version, exact commit identifier, and a durable public source location that
-matches the distributed application. A moving default branch is not sufficient.
-This development marker must not be presented as completed release metadata.
+The matching source accompanies the release as NaguMIX-0.5.0-source.zip.
+SOURCE-MANIFEST.json records the exact source tree, source archive checksum
+and per-file hashes used for this build. The public release record maps that
+tree to the immutable public tag and release commit.
+
+Verification and acceptance fields in generated build metadata record the
+state at build time. Later public source and acceptance verification belongs
+to the release record; those historical fields are not rewritten.

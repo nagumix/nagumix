@@ -16,8 +16,6 @@ LEGAL_DOCUMENTS = (
     ("Third-party notice index", "legal/THIRD-PARTY-NOTICES.txt"),
     ("Pillow 12.3.0 notices", "legal/third-party/Pillow-12.3.0-LICENSE.txt"),
     ("wxPython 4.3.1 notices", "legal/third-party/wxPython-4.3.1-LICENSE.txt"),
-    ("pillow-heif 1.7.0 license", "legal/third-party/pillow-heif-1.7.0-LICENSE.txt"),
-    ("pillow-heif bundled libraries", "legal/third-party/pillow-heif-1.7.0-BUNDLED-NOTICES.txt"),
 )
 
 

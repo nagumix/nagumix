@@ -274,6 +274,135 @@ class TestAsyncTransactionalNavigation(unittest.TestCase):
         with navigator._lock:
             navigator._file_cache[navigator._directory_key_for(str(current))] = snapshot
 
+    def test_appledouble_discovery_navigation_and_preloading(self):
+        directory = self.root / "._parent"
+        directory.mkdir()
+        self.addCleanup(shutil.rmtree, directory)
+        names = [".photo.png", "a.png", "middle._image.png", "ÉTÉ.PNG"]
+        paths = [directory / name for name in names]
+        for path in paths:
+            Image.new("RGB", (4, 4), "red").save(path)
+            (directory / ("._" + path.name)).write_bytes(b"metadata, not pixels")
+        (directory / "._orphan.PNG").write_bytes(b"orphan metadata")
+        loader = mock.Mock(wraps=load_source_pixels)
+        navigator, dispatcher = self.navigator(loader=loader, preload_count="2")
+        result = navigator.discover_directory(str(paths[0]))
+        self.assertEqual(result.snapshot.files, tuple(map(str, paths)))
+        obj = self.object_for(paths[0])
+        canvas = CanvasHarness([obj], navigator)
+        with mock.patch.object(navigator, "request_preloads",
+                               wraps=navigator.request_preloads) as preloads:
+            for previous, expected in ((False, paths[1]), (False, paths[2]),
+                                       (False, paths[3]), (False, paths[0]),
+                                       (True, paths[3]), (True, paths[2]),
+                                       (True, paths[1]), (True, paths[0])):
+                canvas._navigate_to_adjacent_file(previous=previous)
+                self.assertTrue(dispatcher.drain_until_idle(navigator))
+                self.assertEqual(obj.source_path, str(expected))
+            self.assertTrue(preloads.called)
+            for call in preloads.call_args_list:
+                self.assertTrue(set(call.args[0]).issubset(set(map(str, paths))))
+        self.assertTrue(loader.called)
+        self.assertTrue(all(call.args[0] in set(map(str, paths))
+                            for call in loader.call_args_list))
+
+    def test_enumeration_oserror_then_scroll_recovers_full_navigation(self):
+        directory = self.root / "recovery"
+        directory.mkdir()
+        self.addCleanup(shutil.rmtree, directory)
+        paths = [directory / path.name for path in (self.a, self.b, self.c)]
+        for source, target in zip((self.a, self.b, self.c), paths):
+            shutil.copyfile(source, target)
+        (directory / "._b.png").write_bytes(b"sidecar metadata")
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+        error = OSError("Invalid Signature")
+        error.winerror = -2146893818
+
+        def reader(current):
+            calls.append(current)
+            if len(calls) == 1:
+                entered.set()
+                if not release.wait(2.0):
+                    raise TimeoutError("test did not release enumeration")
+                raise error
+            return navigator._read_directory(current)
+
+        loader = mock.Mock(wraps=load_source_pixels)
+        navigator, dispatcher = self.navigator(loader=loader, reader=reader)
+        obj = self.object_for(paths[0])
+        old = (obj.source_path, obj._original_image, obj.x, obj.y, obj.width,
+               obj.height, obj.zoom_factor, obj.viewport_offset)
+        canvas = CanvasHarness([obj], navigator)
+        canvas._navigate_to_adjacent_file(previous=False)
+        self.assertTrue(entered.wait(1.0))
+        canvas._navigate_to_adjacent_file(previous=False)
+        release.set()
+        self.assertTrue(dispatcher.wait())
+        dispatcher.drain_one()
+        self.assertTrue(navigator.wait_for_workers(1.0))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((obj.source_path, obj._original_image, obj.x, obj.y,
+                          obj.width, obj.height, obj.zoom_factor,
+                          obj.viewport_offset), old)
+        self.assertEqual(obj.status_type, "warning")
+        self.assertIn("Invalid Signature", obj.status_message)
+        self.assertIn("-2146893818", obj.status_message)
+        self.assertIn("Scroll to retry", obj.status_message)
+        self.assertEqual(obj._navigation_steps, 0)
+        self.assertEqual(navigator._file_cache, {})
+        loader.assert_not_called()
+
+        # A fresh scroll means one step, regardless of the failed burst.
+        for previous, expected, pixel in ((False, paths[1], (0, 200, 0, 100)),
+                                          (True, paths[0], (255, 0, 0))):
+            canvas._navigate_to_adjacent_file(previous=previous)
+            self.assertTrue(dispatcher.drain_until_idle(navigator))
+            self.assertEqual(obj.source_path, str(expected))
+            self.assertEqual(obj._original_image.getpixel((0, 0)), pixel)
+            self.assertFalse(obj.show_status_overlay)
+            self.assertIs(canvas.selected_object, obj)
+        self.assertEqual(calls, [str(paths[0]), str(paths[0])])
+        cached = navigator.discover_directory(str(paths[0])).snapshot
+        self.assertEqual(cached.files, tuple(map(str, paths)))
+        self.assertEqual([call.args[0] for call in loader.call_args_list],
+                         [str(paths[1]), str(paths[0])])
+
+    def test_persistent_enumeration_failure_preserves_image_and_waits_for_scroll(self):
+        error = OSError("Invalid Signature")
+        error.winerror = -2146893818
+        reader = mock.Mock(side_effect=error)
+        loader = mock.Mock(wraps=load_source_pixels)
+        navigator, dispatcher = self.navigator(loader=loader, reader=reader)
+        obj = self.object_for()
+        old = (obj.source_path, obj._original_image, obj.x, obj.y, obj.width,
+               obj.height, obj.zoom_factor, obj.viewport_offset)
+        canvas = CanvasHarness([obj], navigator)
+
+        for attempt, previous in enumerate((False, False, True), start=1):
+            canvas._navigate_to_adjacent_file(previous=previous)
+            self.assertTrue(dispatcher.wait())
+            dispatcher.drain_one()
+            self.assertTrue(navigator.wait_for_workers(1.0))
+            self.assertEqual(reader.call_count, attempt)
+            self.assertEqual((obj.source_path, obj._original_image, obj.x, obj.y,
+                              obj.width, obj.height, obj.zoom_factor,
+                              obj.viewport_offset), old)
+            self.assertEqual(obj.status_type, "warning")
+            self.assertIn("Invalid Signature", obj.status_message)
+            self.assertIn("Scroll to retry", obj.status_message)
+            self.assertEqual(obj._navigation_steps, 0)
+            self.assertIsNone(obj._navigation_base_path)
+            self.assertEqual(navigator._file_cache, {})
+            state = navigator.preload_state()
+            self.assertFalse(state["discovery_active"])
+            self.assertFalse(state["discovery_pending"])
+            self.assertEqual(state["jobs"], 0)
+            self.assertEqual(dispatcher.items, [])
+            self.assertIs(canvas.selected_object, obj)
+        loader.assert_not_called()
+
     def test_cold_decode_keeps_old_composition_until_transactional_commit(self):
         loader = PathBlockingLoader()
         loader.block(str(self.b))
@@ -533,7 +662,7 @@ class TestAsyncTransactionalNavigation(unittest.TestCase):
         self.assertTrue(dispatcher.drain_until_idle(navigator))
         self.assertEqual(obj.source_path, str(self.b))
 
-    def test_selection_and_deletion_cancel_owned_decode(self):
+    def test_selection_cancels_owned_decode(self):
         loader = PathBlockingLoader()
         loader.block(str(self.b))
         navigator, dispatcher = self.navigator(loader=loader)
@@ -550,12 +679,17 @@ class TestAsyncTransactionalNavigation(unittest.TestCase):
         self.assertEqual(dispatcher.items, [])
         self.assertEqual(first.source_path, str(self.a))
 
-        canvas.set_selected_object(first)
+    def test_deletion_cancels_owned_decode(self):
+        loader = PathBlockingLoader()
         loader.block(str(self.b))
+        navigator, dispatcher = self.navigator(loader=loader)
+        self.cache_snapshot(navigator, self.a)
+        first, second = self.object_for(), self.object_for(self.c)
+        canvas = CanvasHarness([first, second], navigator)
         canvas._navigate_to_adjacent_file(previous=False)
         self.assertTrue(dispatcher.wait())
         dispatcher.drain_one()
-        self.assertTrue(loader.wait_for_calls(2))
+        self.assertTrue(loader.wait_for_calls(1))
         self.assertTrue(canvas.remove_image_object(first))
         loader.release(str(self.b))
         self.assertTrue(navigator.wait_for_workers(2.0))

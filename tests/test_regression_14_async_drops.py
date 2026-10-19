@@ -227,10 +227,37 @@ class TestAsyncDrops(unittest.TestCase):
         self.owned.append((navigator, loader if isinstance(loader, BlockingLoader) else None))
         return DropCanvasHarness(navigator, objects, bounds), navigator, dispatcher
 
+    def test_sidecar_only_drop_preserves_canvas_and_existing_operation(self):
+        loader = mock.Mock(wraps=load_source_pixels)
+        canvas, navigator, dispatcher = self.make_canvas(loader=loader)
+        paths = [str(self.root / "._rgb.png"), r"\\server\share\._orphan.PNG"]
+        before = (list(canvas.image_objects), canvas.selected_object,
+                  canvas._interaction_revision, canvas.refresh_count)
+        self.assertFalse(canvas.accept_drop(10, 20, paths))
+        self.assertIsNone(canvas.drop_operation)
+        loader.assert_not_called()
+        self.assertEqual(before, (list(canvas.image_objects), canvas.selected_object,
+                                 canvas._interaction_revision, canvas.refresh_count))
+        self.assertTrue(canvas.accept_drop(10, 20, [str(self.rgb)]))
+        self.assertTrue(dispatcher.drain_until_terminal(canvas, navigator))
+        operation, selected = canvas.drop_operation, canvas.selected_object
+        revision, refreshes = canvas._interaction_revision, canvas.refresh_count
+        loader.reset_mock()
+        self.assertFalse(canvas.accept_drop(10, 20, paths))
+        self.assertIs(canvas.drop_operation, operation)
+        self.assertIs(canvas.selected_object, selected)
+        self.assertEqual((canvas._interaction_revision, canvas.refresh_count),
+                         (revision, refreshes))
+        self.assertEqual((operation.total, operation.failed), (1, 0))
+        loader.assert_not_called()
+
     def test_mixed_real_files_insert_only_valid_in_input_order_and_select_last(self):
-        canvas, navigator, dispatcher = self.make_canvas()
+        loader = mock.Mock(wraps=load_source_pixels)
+        canvas, navigator, dispatcher = self.make_canvas(loader=loader)
         paths = [self.rgb, self.unsupported, self.rgba, self.corrupt,
                  self.missing, self.oriented, self.directory, self.rgb]
+        paths.insert(0, self.root / "._rgb.png")
+        paths.insert(4, self.root / "._orphan.PNG")
         target = FileDropTarget.__new__(FileDropTarget)
         target.canvas_panel = canvas
         started = time.monotonic()
@@ -239,6 +266,8 @@ class TestAsyncDrops(unittest.TestCase):
         self.assertTrue(dispatcher.drain_until_terminal(canvas, navigator))
 
         operation = canvas.drop_operation
+        self.assertTrue(all(not FileNavigator.is_appledouble(call.args[0])
+                            for call in loader.call_args_list))
         self.assertEqual((operation.total, operation.completed), (8, 8))
         self.assertEqual((operation.succeeded, operation.failed), (4, 4))
         self.assertEqual(

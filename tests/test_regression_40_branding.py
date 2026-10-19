@@ -101,6 +101,46 @@ class TestNativeBrandResources(unittest.TestCase):
         self.assertTrue(bundle.GetIcon((16, 16)).IsOk())
         self.assertTrue(bundle.GetIcon((256, 256)).IsOk())
 
+    def test_main_frame_taskbar_style_preserves_borderless_canvas_and_icon(self):
+        from src.main_frame import MainFrame
+        from tests.test_regression_02_resets import SettingsStub
+
+        for debug in (False, True):
+            with self.subTest(debug=debug):
+                frame = MainFrame(None, "NaguMIX", SettingsStub(), debug_mode=debug)
+                try:
+                    style = frame.GetWindowStyleFlag()
+                    if debug:
+                        self.assertEqual(style, wx.DEFAULT_FRAME_STYLE)
+                    else:
+                        self.assertTrue(style & wx.NO_BORDER)
+                        self.assertFalse(style & wx.CAPTION)
+                        self.assertEqual(bool(style & wx.FRAME_NO_TASKBAR),
+                                         wx.Platform != "__WXMSW__")
+                    self.assertTrue(frame.GetIcon().IsOk())
+                finally:
+                    frame.canvas_panel.shutdown_preloading()
+                    frame.Destroy()
+                    wx.Yield()
+
+    @unittest.skipUnless(os.name == "nt", "Windows shell identity")
+    def test_taskbar_identity_is_registered_with_windows(self):
+        import ctypes
+
+        brand_resources.set_taskbar_identity()
+        get_app_id = ctypes.WinDLL("shell32").GetCurrentProcessExplicitAppUserModelID
+        get_app_id.argtypes = [ctypes.POINTER(ctypes.c_wchar_p)]
+        get_app_id.restype = ctypes.c_long
+        free = ctypes.WinDLL("ole32").CoTaskMemFree
+        free.argtypes = [ctypes.c_void_p]
+        free.restype = None
+        app_id = ctypes.c_wchar_p()
+        try:
+            self.assertEqual(get_app_id(ctypes.byref(app_id)), 0)
+            self.assertEqual(app_id.value, "nagumix.canvas")
+        finally:
+            free(ctypes.cast(app_id, ctypes.c_void_p))
+
 
 if __name__ == "__main__":
     unittest.main()

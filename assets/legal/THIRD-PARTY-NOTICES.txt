@@ -1,6 +1,6 @@
 NaguMIX third-party notice index
 Verified against the locked/installed Windows Python 3.12 environment on
-2026-09-19. These copies preserve the installed distributions' complete notice
+2026-09-29. These copies preserve the installed distributions' complete notice
 files; NaguMIX's license does not replace them.
 
 Pillow 12.3.0
@@ -10,15 +10,11 @@ Pillow 12.3.0
 wxPython 4.3.1
   Full notice: third-party/wxPython-4.3.1-LICENSE.txt
 
-pillow-heif 1.7.0
-  Package notice: third-party/pillow-heif-1.7.0-LICENSE.txt
-  Bundled-library inventory: third-party/pillow-heif-1.7.0-BUNDLED-NOTICES.txt
-  The inventory covers libheif 1.23.3, libde265 1.1.2, x265 4.2, and the
-  Windows MinGW runtime notices/exceptions shipped with the inspected wheel.
-
-The x265 4.2 source grant permits GPL version 2 or later, providing a scoped
-GPLv3/AGPLv3 compatibility route. This does not clear every future binary or any
-codec patent question.
+Optional HEIC/HEIF decoder
+  The default Windows package does not include pillow-heif, libheif, libde265,
+  x265, or their MinGW runtime closure. Source environments may load a compatible
+  third-party decoder independently supplied by the user. Its notices and legal
+  requirements are outside the default packaged payload.
 
 Python, PyInstaller and PyInstaller hooks
   The Windows build collects the build interpreter's LICENSE.txt,
@@ -26,7 +22,18 @@ Python, PyInstaller and PyInstaller hooks
   contribution LICENSE into this directory. Exact versions are recorded by the
   build metadata and locked dependency graph.
 
-Before publishing a package, inventory the actual platform artifact, retain all
-applicable notices, and provide required corresponding source, build,
-installation, and relinking material. Platform runtimes and installer tooling
-remain outside this source-environment inventory until a real package is audited.
+WiX Toolset 7.0.0 (optional Windows MSI/Burn installer)
+  Copyright (c) .NET Foundation and contributors.
+  Full source license: third-party/WiX-7.0.0-LICENSE.txt (MS-RL).
+  Unmodified upstream source: https://github.com/wixtoolset/wix/tree/v7.0.0
+  Adapted native theme: packaging/installer/SetupTheme.xml (MS-RL).
+  Theme source is included in the matching NaguMIX source archive.
+  Source license and installer-output clarification:
+  https://docs.firegiant.com/wix/
+  WiX tool use also has separate EULA/maintenance-fee terms:
+  https://docs.firegiant.com/wix/osmf/
+  NaguMIX's application license does not replace upstream component terms.
+
+The Windows payload verifier rejects Microsoft runtime DLLs and the optional
+HEVC/HEIF native closure. The installed Microsoft Visual C++ Redistributable is
+a prerequisite rather than an app-local payload.

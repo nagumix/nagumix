@@ -1,0 +1,63 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <?include $(var.GeneratedDirectory)/Runtime.wxi?>
+  <Bundle Name="NaguMIX" Manufacturer="NaguMIX" Version="$(var.AppVersion)"
+          UpgradeCode="85104790-950E-4C66-B96B-95CB69AB9FC2"
+          IconSourceFile="$(var.SourceRoot)/assets/icons/nagumix-app.ico">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLargeLicense" ShowVersion="yes"
+          SuppressOptionsUI="yes" LicenseUrl="https://www.gnu.org/licenses/agpl-3.0.html"
+          LogoFile="$(var.SourceRoot)/assets/branding/masters/nagumix-logo-light-original.png"
+          ThemeFile="$(var.SourceRoot)/packaging/installer/SetupTheme.xml"
+          LocalizationFile="$(var.SourceRoot)/packaging/installer/Setup.en-us.wxl" />
+    </BootstrapperApplication>
+    <Variable Name="DesktopShortcut" Type="numeric" Value="0" bal:Overridable="yes" />
+    <!-- Scope stays per-user. This separate opt-in permits ONLY the interactive prerequisite. -->
+    <Variable Name="NoElevate" Type="numeric" Value="1" bal:Overridable="yes" />
+    <Variable Name="NaguMIXRuntimeMinimum" Type="string" Value="$(var.RuntimeMinimum)" />
+    <!-- Display only: the MSI owns its fixed destination independently. -->
+    <Variable Name="NaguMIXInstallPath" Type="formatted" Value="[LocalAppDataFolder]Programs\NaguMIX" />
+    <Variable Name="MachineNaguMIXInstalled" Type="numeric" Value="0" />
+    <Variable Name="VCInstalled" Type="numeric" Value="0" />
+    <Variable Name="VCMajor" Type="numeric" Value="0" />
+    <Variable Name="VCMinor" Type="numeric" Value="0" />
+    <Variable Name="VCBld" Type="numeric" Value="0" />
+    <Variable Name="VCRbld" Type="numeric" Value="0" />
+    <util:RegistrySearch Root="HKLM" Key="Software\NaguMIX\Installer" Value="StartShortcut" Variable="MachineNaguMIXInstalled" Bitness="always64" />
+    <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Installed" Variable="VCInstalled" Bitness="always64" />
+    <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Major" Variable="VCMajor" Bitness="always64" />
+    <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Minor" Variable="VCMinor" Bitness="always64" />
+    <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Bld" Variable="VCBld" Bitness="always64" />
+    <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Rbld" Variable="VCRbld" Bitness="always64" />
+    <bal:Condition Condition="WixBundleInstalled OR (VersionNT64 >= v10.0 AND NativeMachine = 34404)"
+                   Message="This installer requires native Windows x64, Windows 10 version 1511 or later." />
+    <bal:Condition Condition="WixBundleAuthoredScope = 4"
+                   Message="This setup must have fixed current-user scope. All-users installation is unavailable." />
+    <bal:Condition Condition="WixBundleAuthoredScope = 4"
+                   Message="This setup must have fixed current-user scope. All-users installation is unavailable." />
+    <bal:Condition Condition="NoElevate = 0 OR NoElevate = 1" Message="NoElevate must be 1 (never request administrator permission) or 0 (allow the interactive Microsoft prerequisite)." />
+    <bal:Condition Condition="WixBundleInstalled OR NOT MachineNaguMIXInstalled"
+                   Message="Remove the existing all-users NaguMIX installation first. Setup will not migrate its scope or remove it automatically." />
+    <bal:Condition Condition="WixBundleInstalled OR NoElevate = 0 OR ($(var.RuntimePresent))"
+                   Message="A required Windows component is missing. Install &lt;a href=&quot;https://aka.ms/vc14/vc_redist.x64.exe&quot;&gt;Microsoft Visual C++ Redistributable (x64)&lt;/a&gt; and try again." />
+    <!-- BOOTSTRAPPER_DISPLAY_FULL = 4. Never invoke the runtime silently, even with consent. -->
+    <bal:Condition Condition="WixBundleInstalled OR WixBundleUILevel = 4 OR ($(var.RuntimePresent))"
+                   Message="A required Windows component is missing. Install Microsoft Visual C++ Redistributable (x64) from https://aka.ms/vc14/vc_redist.x64.exe and try again. See setup /help for version requirements." />
+    <Chain>
+      <ExePackage Id="MicrosoftVCRuntimeX64" DisplayName="Microsoft Visual C++ v14 x64"
+                  DetectCondition="$(var.RuntimePresent)" InstallCondition="WixBundleUILevel = 4 AND NoElevate = 0"
+                  InstallArguments="/install /norestart" PerMachine="yes" Permanent="yes" Vital="yes">
+        <ExePackagePayload Name="vc_redist.x64.exe" Compressed="no" DownloadUrl="$(var.RuntimeUrl)"
+                           Hash="$(var.RuntimeSha512)" Size="$(var.RuntimeSize)" Version="$(var.RuntimeMinimum)" />
+        <ExitCode Value="0" Behavior="success" />
+        <ExitCode Value="3010" Behavior="scheduleReboot" />
+        <ExitCode Value="1641" Behavior="forceReboot" />
+        <ExitCode Behavior="error" />
+      </ExePackage>
+      <MsiPackage Id="NaguMIX" SourceFile="$(var.MsiPath)" Compressed="yes" Vital="yes">
+        <MsiProperty Name="DESKTOPSHORTCUT" Value="[DesktopShortcut]" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>

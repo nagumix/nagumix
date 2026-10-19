@@ -71,6 +71,64 @@ class FakeScandir:
 
 
 class TestDirectoryBoundary(unittest.TestCase):
+    def test_iterator_failure_discards_partial_listing_and_retry_reads_all_files(self):
+        current = os.path.join("share", "current.png")
+        directory = os.path.dirname(current)
+        entries = [FakeEntry(directory, name) for name in
+                   ("current.png", "next.png", "previous.png")]
+        error = OSError("Invalid Signature")
+        error.winerror = -2146893818
+
+        def interrupted_entries():
+            yield entries[0]
+            raise error
+
+        navigator = FileNavigator(SettingsStub())
+        try:
+            with (mock.patch("src.file_navigator.os.path.exists", return_value=True),
+                  mock.patch("src.file_navigator.os.scandir", side_effect=(
+                      FakeScandir(interrupted_entries()), FakeScandir(entries))) as scan):
+                failed = navigator.discover_directory(current)
+                self.assertFalse(failed.succeeded)
+                self.assertIsNone(failed.snapshot)
+                self.assertEqual(failed.failure.operation, "enumeration")
+                self.assertEqual(failed.failure.error_code, -2146893818)
+                self.assertEqual(navigator._file_cache, {})
+
+                recovered = navigator.discover_directory(current)
+                self.assertTrue(recovered.succeeded)
+                self.assertEqual(recovered.snapshot.files,
+                                 tuple(entry.path for entry in entries))
+                self.assertEqual(navigator.get_next_file(current),
+                                 (entries[1].path, False))
+                self.assertEqual(navigator.get_previous_file(current),
+                                 (entries[2].path, True))
+                self.assertEqual(scan.call_count, 2)
+        finally:
+            navigator.shutdown()
+            self.assertTrue(navigator.wait_for_workers(1.0))
+
+    def test_appledouble_is_rejected_before_provider_metadata(self):
+        for directory in (os.path.join("share", "._photos"),
+                          r"\\server\share\._photos", r"C:\._photos"):
+            with self.subTest(directory=directory):
+                sidecar = FakeEntry(directory, "._été.PNG")
+                sidecar.is_file = mock.Mock(side_effect=AssertionError("sidecar metadata"))
+                sidecar.stat = mock.Mock(side_effect=AssertionError("sidecar stat"))
+                real = FakeEntry(directory, ".photo.PNG")
+                navigator = FileNavigator(SettingsStub())
+                try:
+                    with (mock.patch("src.file_navigator.os.path.exists", return_value=True),
+                          mock.patch("src.file_navigator.os.scandir",
+                                     return_value=FakeScandir([sidecar, real]))):
+                        result = navigator.discover_directory(real.path)
+                    self.assertEqual(result.snapshot.files, (real.path,))
+                    self.assertTrue(FileNavigator.is_appledouble(sidecar.path))
+                    self.assertFalse(FileNavigator.is_appledouble(real.path))
+                finally:
+                    navigator.shutdown()
+                    self.assertTrue(navigator.wait_for_workers(1.0))
+
     def test_empty_directory_is_distinct_from_recorded_enumeration_error(self):
         current = os.path.join("share", "folder", "current.PNG")
         navigator = FileNavigator(

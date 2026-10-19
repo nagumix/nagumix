@@ -2,15 +2,18 @@
 
 from pathlib import Path
 import logging
+import json
 import os
 import tempfile
 import unittest
 from unittest import mock
+from zipfile import ZipFile
 
 from src import runtime_paths
 from src.app import configure_logging
 from src.settings_manager import SettingsManager
 from src.package_diagnostics import write_package_diagnostics
+from scripts import prepare_release_inputs
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +63,54 @@ class PackagingDefinitionTests(unittest.TestCase):
             self.assertIn(f'assets / "{name}"', spec)
         self.assertIn("console=False", spec)
         self.assertIn("COLLECT(", spec)
+        self.assertIn("SOURCE-MANIFEST.json", spec)
+        for name in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+            self.assertIn(name, spec)
+        for name in ("libheif-", "libde265-", "libx265-", "libwinpthread-"):
+            self.assertIn(name, spec)
+        self.assertIn("excluded_names", spec)
+        self.assertIn("excluded_prefixes", spec)
+        self.assertIn("hiddenimports=[]", spec)
+
+    def test_windows_build_uses_canonical_version_and_distinct_candidate_path(self):
+        script = (ROOT / "scripts" / "build_windows.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("NaguMIX-0.1.0-windows-x64.zip", script)
+        self.assertIn("pyproject.toml", script)
+        self.assertIn("dist\\candidates", script)
+        self.assertIn("prepare_release_inputs.py", script)
+        self.assertIn("verify_windows_payload.py", script)
+
+    def test_default_dependencies_and_payload_omit_hevc_implementation(self):
+        import tomllib
+        metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertNotIn(
+            "pillow-heif",
+            {requirement.split("=")[0].split(">")[0] for requirement in metadata["project"]["dependencies"]},
+        )
+        verifier = (ROOT / "scripts" / "verify_windows_payload.py").read_text(
+            encoding="utf-8"
+        )
+        for name in ("libheif-", "libde265-", "libx265-", "_pillow_heif"):
+            self.assertIn(name, verifier)
+
+    def test_release_input_version_comes_from_project_metadata(self):
+        metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn(f'version = "{prepare_release_inputs.project_version()}"', metadata)
+
+    def test_release_inputs_capture_the_exact_staged_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest_path = prepare_release_inputs.create_source_inputs(
+                Path(temporary) / "candidate"
+            )
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["source_tree"], prepare_release_inputs.staged_tree())
+            self.assertFalse(manifest["source_url_verified"])
+            archive = manifest_path.parent / manifest["source_archive"]
+            self.assertEqual(prepare_release_inputs.sha256(archive.read_bytes()).hexdigest(),
+                             manifest["source_archive_sha256"])
+            with ZipFile(archive) as source_zip:
+                prefix = f'NaguMIX-{manifest["version"]}/'
+                self.assertTrue(all(name.startswith(prefix) for name in source_zip.namelist()))
 
     def test_package_diagnostics_decode_pixels_and_find_resources(self):
         with tempfile.TemporaryDirectory() as temporary:

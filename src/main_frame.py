@@ -29,7 +29,10 @@ class MainFrame(wx.Frame):
             style = wx.DEFAULT_FRAME_STYLE
         else:
             # Style for borderless fullscreen mode
-            style = wx.FRAME_NO_TASKBAR | wx.NO_BORDER
+            style = wx.NO_BORDER
+            # Keep the Windows canvas reachable through its taskbar entry.
+            if wx.Platform != "__WXMSW__":
+                style |= wx.FRAME_NO_TASKBAR
 
         super().__init__(parent, title=title, style=style)
         set_window_icon(self)

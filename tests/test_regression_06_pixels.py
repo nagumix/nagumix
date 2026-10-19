@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import wx
@@ -149,6 +150,29 @@ class TestSourcePixelNormalization(unittest.TestCase):
                 renamed = path.with_suffix(path.suffix + ".moved")
                 os.replace(path, renamed)
                 os.replace(renamed, path)
+
+    def test_decode_uses_one_handle_when_path_metadata_is_unstable(self):
+        path = self.save(Image.new("RGB", (2, 1), "red"), "remote-like.png")
+        with mock.patch("src.image_pixels.os.stat",
+                        side_effect=OSError("unstable network metadata")):
+            pixels = load_source_pixels(path)
+        try:
+            self.assertEqual(pixels.getpixel((0, 0)), (255, 0, 0))
+        finally:
+            pixels.close()
+
+    def test_decode_rejects_change_reported_by_open_handle(self):
+        path = self.save(Image.new("RGB", (2, 1), "red"), "changed.png")
+        actual = os.stat(path)
+        before = SimpleNamespace(
+            st_size=actual.st_size, st_mtime_ns=actual.st_mtime_ns,
+            st_dev=actual.st_dev, st_ino=actual.st_ino)
+        after = SimpleNamespace(
+            st_size=actual.st_size, st_mtime_ns=actual.st_mtime_ns + 1,
+            st_dev=actual.st_dev, st_ino=actual.st_ino)
+        with mock.patch("src.image_pixels.os.fstat", side_effect=(before, after)):
+            with self.assertRaisesRegex(OSError, "changed while it was decoded"):
+                load_source_pixels(path)
 
     def test_legacy_exif_crop_keeps_raw_semantics_and_new_state_round_trips(self):
         path = self._oriented_jpeg(6, "legacy.jpg")

@@ -1,4 +1,5 @@
 from pathlib import Path
+import importlib.util
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +33,11 @@ ORIENTED = FIXTURES / "regression_24_oriented.heic"
 MIRRORED = FIXTURES / "regression_24_mirrored.heic"
 PRIMARY = FIXTURES / "regression_24_primary.heif"
 MALFORMED = FIXTURES / "regression_24_malformed.heic"
+HEIF_DECODER_INSTALLED = importlib.util.find_spec("pillow_heif") is not None
 
 
+@unittest.skipUnless(HEIF_DECODER_INSTALLED,
+                     "pillow-heif is an optional source-environment decoder")
 class HEIFRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -116,14 +120,7 @@ class HEIFRegressionTests(unittest.TestCase):
             with image_pixels._HEIF_REGISTRATION_LOCK:
                 image_pixels._heif_registration_result = previous
 
-    def test_missing_codec_and_corrupt_input_have_readable_errors(self):
-        import src.image_pixels as image_pixels
-
-        with mock.patch.object(image_pixels, "_heif_decoder_available",
-                               return_value=False):
-            with self.assertRaisesRegex(OSError, "HEIC/HEIF decoding is unavailable"):
-                load_source_pixels(LANDMARKS)
-
+    def test_corrupt_input_has_readable_error(self):
         with self.assertRaises(Exception) as context:
             load_source_pixels(MALFORMED)
         self.assertTrue(str(context.exception))
@@ -242,6 +239,16 @@ class HEIFRegressionTests(unittest.TestCase):
             with dispatcher.condition:
                 dispatcher.condition.wait(0.01)
         return False
+
+
+class HEIFOptionalDependencyTests(unittest.TestCase):
+    def test_missing_codec_has_readable_error(self):
+        import src.image_pixels as image_pixels
+
+        with mock.patch.object(image_pixels, "_heif_decoder_available",
+                               return_value=False):
+            with self.assertRaisesRegex(OSError, "HEIC/HEIF decoding is unavailable"):
+                load_source_pixels(LANDMARKS)
 
 
 if __name__ == "__main__":
