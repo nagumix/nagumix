@@ -430,6 +430,8 @@ class MainFrame(wx.Frame):
 
     def _apply_accepted_settings(self, before):
         after = self.settings_manager.application_snapshot()
+        if before["invert_horizontal_scroll_zoom"] != after["invert_horizontal_scroll_zoom"]:
+            self.canvas_panel._reset_zoom_wheel_remainder()
         # Only changes affecting navigator ownership enter the existing broad
         # invalidation path. Wheel enablement is read at each wheel event.
         if any(before[key] != after[key] for key in ("sort", "preload", "cache_mb")):

@@ -28,6 +28,16 @@ class OwnedSettings(unittest.TestCase):
 
 
 class TestPersistence(OwnedSettings):
+    def test_legacy_navigation_without_inversion_defaults_on_and_preserves_saved_off(self):
+        Path(self.manager.default_file_name).write_text(
+            "[Navigation]\nenable_wheel_navigation = false\n[Canvas]\nbackground_color = #123456\n",
+            encoding="utf-8")
+        legacy = SettingsManager()
+        self.assertTrue(legacy.get_dialog_draft()["invert_horizontal_scroll_zoom"])
+        legacy.save_dialog_draft({**legacy.get_dialog_draft(), "invert_horizontal_scroll_zoom": False})
+        self.assertFalse(SettingsManager().get_dialog_draft()["invert_horizontal_scroll_zoom"])
+        self.assertEqual(legacy.get_dialog_draft()["background"], "#123456")
+
     def test_appearance_default_invalid_normalization_and_round_trip(self):
         self.assertEqual(self.manager.get_appearance_mode(), "system")
         for value in ("", "sepia", None):
@@ -46,7 +56,7 @@ class TestPersistence(OwnedSettings):
         draft = dict(background="#123456", mode="dark", timeout=9876,
                      position="bottom_right", wheel=False, sort="size_desc",
                      preload=5, spacing=0, margin=999,
-                     include_file_identification=False)
+                     include_file_identification=False, invert_horizontal_scroll_zoom=True)
         self.manager.save_dialog_draft(draft)
         loaded = SettingsManager()
         self.assertEqual(loaded.get_dialog_draft(), draft)
@@ -57,7 +67,7 @@ class TestPersistence(OwnedSettings):
         original = self.manager.get_dialog_draft()
         invalid = dict(timeout=99, preload=6, spacing=-1, margin=1001,
                        mode="nope", sort="nope", position="nope", wheel=1,
-                       include_file_identification=1)
+                       include_file_identification=1, invert_horizontal_scroll_zoom=1)
         for key, value in invalid.items():
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.manager.save_dialog_draft({**original, "background": "#123456", key: value})
@@ -82,6 +92,7 @@ class TestPersistence(OwnedSettings):
 class TestApplicationBoundary(OwnedSettings):
     def frame(self):
         canvas = SimpleNamespace(on_settings_changed=mock.Mock(), Refresh=mock.Mock(),
+                                 _reset_zoom_wheel_remainder=mock.Mock(),
                                  canvas_bg="#FFFFFF")
         return SimpleNamespace(settings_manager=self.manager, canvas_panel=canvas)
 
@@ -109,6 +120,25 @@ class TestApplicationBoundary(OwnedSettings):
             self.manager.set_setting("Navigation", key, value)
             MainFrame._apply_accepted_settings(frame, before)
         self.assertEqual(frame.canvas_panel.on_settings_changed.call_count, 3)
+
+    def test_inversion_save_discards_fractions_without_retiring_navigation(self):
+        from tests.test_regression_11_ctrl_wheel import CanvasHarness, Event, image
+        frame = self.frame()
+        canvas = CanvasHarness([image("inversion.png")])
+        self.manager.set_setting("Navigation", "invert_horizontal_scroll_zoom", "false")
+        canvas.settings_manager = self.manager
+        frame.canvas_panel = canvas
+        canvas.on_mouse_wheel(Event(60, axis=wx.MOUSE_WHEEL_HORIZONTAL))
+        before = self.manager.application_snapshot()
+        self.manager.save_dialog_draft({**self.manager.get_dialog_draft(),
+                                       "invert_horizontal_scroll_zoom": True})
+        with mock.patch.object(canvas, "on_settings_changed", create=True) as retire:
+            MainFrame._apply_accepted_settings(frame, before)
+        retire.assert_not_called()
+        canvas.on_mouse_wheel(Event(60, axis=wx.MOUSE_WHEEL_HORIZONTAL))
+        self.assertEqual(canvas.selected_object.zoom_factor, 1.0)
+        canvas.on_mouse_wheel(Event(60, axis=wx.MOUSE_WHEEL_HORIZONTAL))
+        self.assertEqual(canvas.selected_object.zoom_factor, 0.8)
 
     def test_modal_cancel_never_applies_and_always_destroys(self):
         frame = self.frame()
@@ -244,6 +274,30 @@ class TestNativeDialog(OwnedSettings):
         dialog.select_page(2)
         self.assertEqual(dialog.arrangement_spacing_spin.GetValue(), 88)
 
+    def test_horizontal_inversion_save_cancel_and_close(self):
+        key = "invert_horizontal_scroll_zoom"
+        self.manager.set_setting("Navigation", key, "false")
+        self.manager.save()
+        for cancel in ("on_cancel", "on_close"):
+            dialog = self.dialog()
+            dialog.select_page(1)
+            dialog.controls[key].SetValue(True)
+            with mock.patch.object(dialog, "IsModal", return_value=True), \
+                    mock.patch.object(dialog, "EndModal") as finish:
+                getattr(dialog, cancel)(mock.Mock())
+            finish.assert_called_once_with(wx.ID_CANCEL)
+            self.assertFalse(SettingsManager().get_dialog_draft()[key])
+        dialog = self.dialog()
+        dialog.select_page(1)
+        dialog.controls[key].SetValue(True)
+        dialog.select_page(0)
+        dialog.select_page(1)
+        self.assertTrue(dialog.controls[key].GetValue())
+        with mock.patch.object(dialog, "EndModal") as finish:
+            dialog.on_ok(None)
+        finish.assert_called_once_with(wx.ID_OK)
+        self.assertTrue(SettingsManager().get_dialog_draft()[key])
+
     def test_background_picker_sync_and_cancel_preserve_saved_color(self):
         dialog = self.dialog()
         dialog.bg_color_text.SetValue('#123456')
@@ -267,7 +321,7 @@ class TestNativeDialog(OwnedSettings):
             dialog.select_page(index)
         expected = dict(background="#abcdef", timeout=777, mode="dark", position="bottom_left",
                         wheel=False, sort="date_desc", preload=4, spacing=0, margin=1000,
-                        include_file_identification=True)
+                        include_file_identification=True, invert_horizontal_scroll_zoom=True)
         for key, value in expected.items():
             ctrl = dialog.controls[key]
             if isinstance(ctrl, wx.Choice):

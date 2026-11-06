@@ -249,6 +249,9 @@ class SettingsDialog(wx.Dialog):
     def navigation(self):
         panel, body = self.group(1, "Browsing")
         self.field(panel, body, "wheel", "Mouse wheel navigation", "Select an image, then scroll to the next or previous file.", "bool")
+        body.AddSpacer(dip(self, 20))
+        self.field(panel, body, "invert_horizontal_scroll_zoom", "Invert horizontal-scroll zoom",
+                   "Horizontal scrolling zooms the selected image in steps, like + and -. Reverse its direction here.", "bool")
         panel, body = self.group(1, "File order")
         self.field(panel, body, "sort", "Cycling order", "Use the same order each time you browse a folder.", "choice", SORTS)
         self.help(panel, body, "Natural Order: image 2, image 9, image 10. Preloading is in Advanced.", 11)

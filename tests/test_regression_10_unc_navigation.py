@@ -87,7 +87,10 @@ class TestDirectoryBoundary(unittest.TestCase):
         try:
             with (mock.patch("src.file_navigator.os.path.exists", return_value=True),
                   mock.patch("src.file_navigator.os.scandir", side_effect=(
-                      FakeScandir(interrupted_entries()), FakeScandir(entries))) as scan):
+                      FakeScandir(interrupted_entries()), FakeScandir(entries))) as scan,
+                  mock.patch("src.file_navigator.read_directory_entries_large_fetch",
+                             side_effect=error)):
+                # Exercise explicit retry when both enumeration methods fail.
                 failed = navigator.discover_directory(current)
                 self.assertFalse(failed.succeeded)
                 self.assertIsNone(failed.snapshot)

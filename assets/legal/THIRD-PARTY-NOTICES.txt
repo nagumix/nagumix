@@ -1,10 +1,10 @@
 NaguMIX third-party notice index
-Verified against the locked/installed Windows Python 3.12 environment on
-2026-09-29. These copies preserve the installed distributions' complete notice
-files; NaguMIX's license does not replace them.
+Pillow's complete notice was verified against its locked Windows Python 3.12
+wheel on 2026-10-30. Other copies retain their 2026-09-29 verification against
+the installed Windows environment. NaguMIX's license does not replace them.
 
-Pillow 12.3.0
-  Full notice: third-party/Pillow-12.3.0-LICENSE.txt
+Pillow 13.0.0
+  Full notice: third-party/Pillow-13.0.0-LICENSE.txt
   Includes notices shipped for Pillow's bundled native libraries.
 
 wxPython 4.3.1

@@ -1,12 +1,12 @@
 NaguMIX source information
 
-Application version: 0.5.0
+Application version: 0.6.0
 Public application source repository: https://github.com/nagumix/nagumix
-Release source tag: v0.5.0
-Release-matched source URL:
-https://github.com/nagumix/nagumix/tree/v0.5.0
+Release source tag: v0.6.0
+Intended release-matched source URL:
+https://github.com/nagumix/nagumix/tree/v0.6.0
 
-The matching source accompanies the release as NaguMIX-0.5.0-source.zip.
+The matching source accompanies the release as NaguMIX-0.6.0-source.zip.
 SOURCE-MANIFEST.json records the exact source tree, source archive checksum
 and per-file hashes used for this build. The public release record maps that
 tree to the immutable public tag and release commit.

@@ -3432,11 +3432,12 @@ class CanvasPanel(wx.Panel):
             event.Skip()
 
     def _reset_zoom_wheel_remainder(self, image_object=None):
-        """Discard partial Ctrl-wheel input for one object or the canvas."""
+        """Discard partial zoom input on both axes for one object or the canvas."""
         if image_object is None:
             self._zoom_wheel_remainders.clear()
         else:
             self._zoom_wheel_remainders.pop(image_object.object_id, None)
+            self._zoom_wheel_remainders.pop((image_object.object_id, "horizontal"), None)
 
     def _zoom_selected_image(self, zoom_in, *, reset_wheel=True):
         """Apply one keyboard-equivalent zoom step to the selected object."""
@@ -3502,12 +3503,16 @@ class CanvasPanel(wx.Panel):
         return True
 
     def on_mouse_wheel(self, event):
-        """Handle Ctrl zoom or the existing plain-wheel file navigation."""
+        """Handle horizontal zoom, Ctrl zoom or plain vertical navigation."""
         pointer = getattr(self, "_animation_control_pointer", None)
         layout = CanvasPanel._animation_control_layout(self)
         if (pointer is not None and layout is not None
                 and CanvasPanel._animation_controls_interactive(self)
                 and layout.panel.contains(*pointer)):
+            return
+        get_axis = getattr(event, "GetWheelAxis", None)
+        if get_axis is not None and get_axis() == wx.MOUSE_WHEEL_HORIZONTAL:
+            CanvasPanel._handle_horizontal_wheel_zoom(self, event)
             return
         if event.ControlDown() and self._handle_ctrl_wheel_zoom(event):
             # Ctrl vertical input is consumed, including no-selection, limit,
@@ -3531,6 +3536,24 @@ class CanvasPanel(wx.Panel):
         elif rotation < 0:
             self._navigate_to_adjacent_file(previous=False)
         event.Skip()
+
+    def _handle_horizontal_wheel_zoom(self, event):
+        """Apply keyboard zoom steps, keeping horizontal fractions isolated."""
+        image_object = self.get_selected_object()
+        rotation, delta = event.GetWheelRotation(), event.GetWheelDelta()
+        if (image_object is None
+                or not isinstance(delta, (int, float)) or not math.isfinite(delta) or delta <= 0
+                or not isinstance(rotation, (int, float)) or not math.isfinite(rotation)
+                or rotation == 0):
+            return
+        key = (image_object.object_id, "horizontal")
+        total = self._zoom_wheel_remainders.get(key, 0) + rotation
+        notches = int(total / delta)
+        self._zoom_wheel_remainders[key] = total - notches * delta
+        inverted = self.settings_manager.get_setting(
+            "Navigation", "invert_horizontal_scroll_zoom", "true").lower() == "true"
+        for _ in range(abs(notches)):
+            self._zoom_selected_image(zoom_in=(notches > 0) != inverted, reset_wheel=False)
 
     def _navigate_to_adjacent_file(self, previous=False):
         """Accumulate logical intent and discover its latest target off-thread."""
@@ -3879,6 +3902,7 @@ class CanvasPanel(wx.Panel):
 
     def on_settings_changed(self):
         """Handle settings changes - refresh caches and restart preloading."""
+        CanvasPanel._reset_zoom_wheel_remainder(self)
         CanvasPanel._cancel_viewport_gesture(self)
         CanvasPanel._clear_animation_controls(self)
         CanvasPanel.cancel_scene_operation(

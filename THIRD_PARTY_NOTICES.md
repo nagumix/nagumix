@@ -1,12 +1,13 @@
 # Third-party notices
 
 NaguMIX's license does not replace dependency licenses. The offline copies
-below were taken from distributions matching the locked Windows Python 3.12
-environment on 2026-09-29.
+below match Windows Python 3.12 distributions. The Pillow copy was verified
+against the locked wheel on 2026-10-30; other copies retain their 2026-09-29
+verification.
 
 | Component | Version | Bundled notice copy | SHA-256 of inspected installed notice |
 | --- | --- | --- | --- |
-| Pillow | 12.3.0 | `assets/legal/third-party/Pillow-12.3.0-LICENSE.txt` | `4F7866A74802C6326F81FAFF59A56546B6AEC2B10B91973E0E9308DE95E79857` |
+| Pillow | 13.0.0 | `assets/legal/third-party/Pillow-13.0.0-LICENSE.txt` | `988FFE8AB3480B0F4E9A0AB2702BFFD73D9FB6B47198043FB3BA101A62FAC236` |
 | wxPython | 4.3.1 | `assets/legal/third-party/wxPython-4.3.1-LICENSE.txt` | `0D5CCA7FB8EE32D9313E3B1660A009846CAAEF4FE166E493C7CA4DFD95A0AB5C` |
 
 The Windows packaging definition also collects the build interpreter's Python

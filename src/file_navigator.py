@@ -5,6 +5,7 @@ import logging
 import ntpath
 import os
 import re
+import sys
 import threading
 import time
 from types import MappingProxyType
@@ -13,6 +14,7 @@ from typing import Callable, List, Optional
 from PIL import Image
 
 from .canvas_state import read_state
+from .windows_directory_reader import read_directory_entries_large_fetch
 from .image_pixels import (
     AnimationSourceChangedError,
     load_animation_frame,
@@ -624,7 +626,12 @@ class FileNavigator:
         return result
 
     def _read_directory(self, file_path: str) -> DirectoryDiscovery:
-        """Read one directory using ordinary path APIs without path rewriting."""
+        """Shared reader for synchronous and worker-driven directory discovery.
+
+        Navigation and neighbour preloading both use this boundary, so the
+        Windows signature-error fallback and complete-list rules apply to all
+        callers. Keep original paths and enumeration metadata intact.
+        """
         directory = self._directory_for(file_path)
         try:
             source_exists = os.path.exists(file_path)
@@ -635,8 +642,18 @@ class FileNavigator:
             with os.scandir(directory) as iterator:
                 directory_entries = list(iterator)
         except OSError as exc:
-            return DirectoryDiscovery(
-                failure=DirectoryFailure.from_exception("enumeration", exc))
+            # Retry only NTE_BAD_SIGNATURE, in either signed or unsigned form.
+            # A successful fallback replaces any partial scandir listing.
+            if (sys.platform != "win32"
+                    or getattr(exc, "winerror", None) not in (
+                        -2146893818, 0x80090006)):
+                return DirectoryDiscovery(
+                    failure=DirectoryFailure.from_exception("enumeration", exc))
+            try:
+                directory_entries = read_directory_entries_large_fetch(directory)
+            except OSError as fallback_error:
+                return DirectoryDiscovery(failure=DirectoryFailure.from_exception(
+                    "enumeration", fallback_error))
 
         entries = []
         for entry in directory_entries:

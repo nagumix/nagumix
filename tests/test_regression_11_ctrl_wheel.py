@@ -12,10 +12,13 @@ from src.image_object import ImageObject
 class Settings:
     def __init__(self, enabled="true"):
         self.enabled = enabled
+        self.inverted = "false"
 
     def get_setting(self, section, key, fallback=None):
         if (section, key) == ("Navigation", "enable_wheel_navigation"):
             return self.enabled
+        if (section, key) == ("Navigation", "invert_horizontal_scroll_zoom"):
+            return self.inverted
         return fallback
 
 
@@ -152,7 +155,8 @@ class TestCtrlWheelZoom(unittest.TestCase):
         self.assertEqual(canvas.navigations, [True, False])
         horizontal = Event(120, ctrl=True, axis=wx.MOUSE_WHEEL_HORIZONTAL)
         canvas.on_mouse_wheel(horizontal)
-        self.assertTrue(horizontal.skipped)
+        self.assertFalse(horizontal.skipped)
+        self.assertGreater(canvas.selected_object.zoom_factor, 1.0)
         self.assertEqual(len(canvas.navigations), 2)
 
     def test_pending_navigation_is_invalidated_but_peer_work_is_not(self):
@@ -178,6 +182,73 @@ class TestCtrlWheelZoom(unittest.TestCase):
         canvas.on_mouse_wheel(Event(120, ctrl=True))
         self.assertEqual(first.zoom_factor, 1.0)
         self.assertGreater(second.zoom_factor, 1.0)
+
+
+class TestHorizontalWheelZoom(unittest.TestCase):
+    def horizontal(self, canvas, rotation, delta=120, **kwargs):
+        event = Event(rotation, delta, axis=wx.MOUSE_WHEEL_HORIZONTAL, **kwargs)
+        canvas.on_mouse_wheel(event)
+        self.assertFalse(event.skipped)
+        self.assertEqual(canvas.navigations, [])
+
+    def test_steps_anchor_limits_and_feedback_match_keyboard_in_both_directions(self):
+        for inverted in (False, True):
+            with self.subTest(inverted=inverted):
+                wheel, keyboard = image("wheel.png"), image("keyboard.png")
+                canvas, keys = CanvasHarness([wheel]), CanvasHarness([keyboard])
+                canvas.settings_manager.inverted = str(inverted).lower()
+                for rotation in (240, -120, -2400, 3600):
+                    self.horizontal(canvas, rotation)
+                    zoom_in = (rotation > 0) != inverted
+                    for _ in range(abs(rotation) // 120):
+                        keys.on_key_down(mock.Mock(GetKeyCode=lambda: wx.WXK_ADD if zoom_in else wx.WXK_SUBTRACT))
+                    self.assertEqual((wheel.zoom_factor, wheel.x, wheel.y, wheel.width, wheel.height,
+                                      wheel.status_message),
+                                     (keyboard.zoom_factor, keyboard.x, keyboard.y, keyboard.width,
+                                      keyboard.height, keyboard.status_message))
+
+    def test_missing_setting_defaults_to_inverted_zoom(self):
+        canvas = CanvasHarness([image("default.png")])
+        canvas.settings_manager = mock.Mock()
+        canvas.settings_manager.get_setting.side_effect = lambda section, key, fallback=None: fallback
+        self.horizontal(canvas, 120)
+        self.assertEqual(canvas.selected_object.zoom_factor, 0.8)
+
+    def test_fractional_reversal_zero_invalid_and_axis_isolation(self):
+        canvas = CanvasHarness([image("fractions.png")])
+        for rotation, delta in ((0, 120), (120, 0), (120, -1), (120, None),
+                                (float("nan"), 120), (120, float("inf"))):
+            self.horizontal(canvas, rotation, delta)
+        self.horizontal(canvas, 60)
+        canvas.on_mouse_wheel(Event(60, ctrl=True))
+        self.assertEqual(canvas.selected_object.zoom_factor, 1.0)
+        self.horizontal(canvas, -60)
+        self.horizontal(canvas, -60)
+        self.assertEqual(canvas.selected_object.zoom_factor, 1.0)
+        self.horizontal(canvas, -60, ctrl=True)
+        self.assertEqual(canvas.selected_object.zoom_factor, 0.8)
+        canvas.on_mouse_wheel(Event(60, ctrl=True))
+        self.assertEqual(canvas.selected_object.zoom_factor, 1.0)
+
+    def test_no_selection_disabled_navigation_and_remainder_lifecycle(self):
+        empty = CanvasHarness([])
+        self.horizontal(empty, 240)
+        self.assertEqual(empty.refresh_count, 0)
+        first, second = image("first.png"), image("second.png")
+        canvas = CanvasHarness([first, second], enabled="false")
+        self.horizontal(canvas, 60)
+        canvas.set_selected_object(second)
+        self.horizontal(canvas, 60)
+        self.assertEqual(second.zoom_factor, 1.0)
+        canvas._reset_zoom_wheel_remainder(second)
+        self.horizontal(canvas, 60)
+        self.assertEqual(second.zoom_factor, 1.0)
+        canvas._reset_zoom_wheel_remainder()
+        self.horizontal(canvas, 60)
+        self.assertEqual(second.zoom_factor, 1.0)
+        canvas.on_key_down(mock.Mock(GetKeyCode=lambda: wx.WXK_ADD))
+        self.horizontal(canvas, 60)
+        self.assertEqual(second.zoom_factor, 1.25)
 
 
 if __name__ == "__main__":

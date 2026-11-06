@@ -68,6 +68,8 @@ class SettingsManager:
             self.config.set("Navigation", "enable_wheel_navigation", "true")
         if not self.config.has_option("Navigation", "sort_method"):
             self.config.set("Navigation", "sort_method", SORT_METHOD_DEFAULT)
+        if not self.config.has_option("Navigation", "invert_horizontal_scroll_zoom"):
+            self.config.set("Navigation", "invert_horizontal_scroll_zoom", "true")
         if not self.config.has_option("Navigation", "preload_cache_mb"):
             self.config.set(
                 "Navigation", "preload_cache_mb", str(PRELOAD_CACHE_DEFAULT_MB))
@@ -220,6 +222,8 @@ class SettingsManager:
             mode=self.get_appearance_mode(), timeout=self.get_overlay_timeout_ms(),
             position=self.get_object_info_position(),
             wheel=self.get_setting("Navigation", "enable_wheel_navigation", "true").lower() == "true",
+            invert_horizontal_scroll_zoom=self.get_setting(
+                "Navigation", "invert_horizontal_scroll_zoom", "true").lower() == "true",
             sort=self.get_sort_method(), preload=max(0, min(5, preload)),
             spacing=arrangement["spacing"], margin=arrangement["outer_margin"],
             include_file_identification=self.get_include_file_identification(),
@@ -239,6 +243,7 @@ class SettingsManager:
             if draft[key] not in values:
                 raise ValueError(f"Invalid {key}: {draft[key]}")
         if (type(draft["wheel"]) is not bool
+                or type(draft["invert_horizontal_scroll_zoom"]) is not bool
                 or type(draft["include_file_identification"]) is not bool
                 or not isinstance(draft["background"], str)):
             raise ValueError("Invalid background, mouse wheel or file identification setting.")
@@ -249,6 +254,7 @@ class SettingsManager:
             "UI": {"appearance_mode": draft["mode"], "overlay_timeout_ms": draft["timeout"],
                    "object_info_position": draft["position"]},
             "Navigation": {"sort_method": draft["sort"], "preload_count": draft["preload"],
+                           "invert_horizontal_scroll_zoom": str(draft["invert_horizontal_scroll_zoom"]).lower(),
                            "enable_wheel_navigation": str(draft["wheel"]).lower()},
             "Arrangement": {"spacing": draft["spacing"], "outer_margin": draft["margin"]},
             "Saving": {"include_file_identification":
