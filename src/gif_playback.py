@@ -9,27 +9,19 @@ from PIL import Image
 
 from .image_pixels import (
     AnimationFrameMetadata,
+    DEFAULT_FRAME_DURATION_MS,
     _attach_animation_metadata,
     _source_file_identity,
+    effective_frame_duration_ms,
     normalize_source_pixels,
 )
 
 
-DEFAULT_FRAME_DURATION_MS = 100
 PLAYBACK_TRANSFER_BUDGET_BYTES = 32 * 1024 * 1024
 PLAYBACK_FRAME_CAP = 3
 PLAYBACK_SLICE_FRAMES = 2
 PLAYBACK_SLICE_SECONDS = 0.008
 PLAYBACK_DECODER_IDLE_SECONDS = 5.0
-
-
-def effective_frame_duration_ms(value):
-    """Honor positive GIF durations and use the confirmed 100 ms fallback."""
-    try:
-        duration = int(value)
-    except (TypeError, ValueError):
-        duration = 0
-    return duration if duration > 0 else DEFAULT_FRAME_DURATION_MS
 
 
 def gif_loop_count(value):

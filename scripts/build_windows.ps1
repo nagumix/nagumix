@@ -1,13 +1,13 @@
 [CmdletBinding()]
 param(
     [switch]$CI,
-    [string]$UvExecutable = 'uv',
-    [string]$PythonVersion = '3.12.10'
+    [string]$UvExecutable = 'uv'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
+. ./scripts/windows_python.ps1
 
 if (-not [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
         [System.Runtime.InteropServices.OSPlatform]::Windows)) {
@@ -30,11 +30,11 @@ try {
         $env:NAGUMIX_BUILD_DATA = Join-Path $attempt 'work'
     }
     else { $env:UV_PROJECT_ENVIRONMENT = Join-Path $root '.venv-packaging' }
-    & $UvExecutable sync --locked --group packaging --no-default-groups --no-install-project --python $PythonVersion
+    & $UvExecutable sync --managed-python --no-build --locked --group packaging --no-default-groups --no-install-project --python (Get-NaguMixPythonRequest)
     if ($LASTEXITCODE -ne 0) { throw 'uv sync failed.' }
 
     $python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
-    & $python -c "import sys,platform; assert sys.platform == 'win32' and platform.machine() == 'AMD64' and platform.python_version() == '$PythonVersion'"
+    & $python ./scripts/check_python.py
     if ($LASTEXITCODE -ne 0) { throw 'Native x64 Python version mismatch.' }
     $version = & $python -c `
         "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])"

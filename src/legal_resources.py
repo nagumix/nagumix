@@ -14,6 +14,8 @@ LEGAL_DOCUMENTS = (
     ("GNU AGPL version 3", "legal/AGPL-3.0.txt"),
     ("CC BY-SA 4.0", "legal/CC-BY-SA-4.0.txt"),
     ("Third-party notice index", "legal/THIRD-PARTY-NOTICES.txt"),
+    ("libffi 3.8.3 license", "legal/third-party/libffi-3.8.3-LICENSE.txt"),
+    ("CPython 3.12.16 native notices", "legal/third-party/CPython-3.12.16-NOTICES.txt"),
     ("Pillow 13.0.0 notices", "legal/third-party/Pillow-13.0.0-LICENSE.txt"),
     ("wxPython 4.3.1 notices", "legal/third-party/wxPython-4.3.1-LICENSE.txt"),
 )

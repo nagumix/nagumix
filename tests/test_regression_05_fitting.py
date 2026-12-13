@@ -123,13 +123,13 @@ class TestWholeImageFit(unittest.TestCase):
 
     def test_arrangement_fits_real_pixels_and_uses_distinct_cells(self):
         objects = [image_object(), image_object()]
-        self.assertTrue(arrange_with_resize(objects, (200, 100)))
+        self.assertTrue(arrange_with_resize(objects, (200, 100), 10, 10))
         self.assertEqual([(obj.x, obj.y) for obj in objects], [(10, 29), (105, 29)])
         self.assertEqual(objects[1].x - (objects[0].x + objects[0].width), 10)
         for obj in objects:
             self.assert_full_source(obj)
         old = [(obj.x, obj.y, obj.width, obj.height) for obj in objects]
-        self.assertFalse(arrange_with_resize(objects, (1, 1)))
+        self.assertFalse(arrange_with_resize(objects, (1, 1), 10, 10))
         self.assertEqual([(obj.x, obj.y, obj.width, obj.height) for obj in objects], old)
 
     def test_preview_bitmap_matches_export_dimensions_and_landmarks(self):
@@ -170,5 +170,5 @@ class TestWholeImageFit(unittest.TestCase):
         first.x = 31
         missing = ImageObject("regression_05-source-that-does-not-exist.png")
         with self.assertLogs(level="ERROR"):
-            self.assertFalse(arrange_with_resize([first, missing], (100, 100)))
+            self.assertFalse(arrange_with_resize([first, missing], (100, 100), 0, 0))
         self.assertEqual((first.x, first.width, first.height), (31, 200, 150))

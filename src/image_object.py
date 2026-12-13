@@ -2,18 +2,22 @@
 import wx
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from PIL import Image
 from .utils import bytes_to_human_readable
-from .image_geometry import fit_geometry, render_pil_crop, scaled_size
+from .image_geometry import (
+    CropReference, crop_matches, capture_crop,
+    fit_geometry, render_pil_crop, scaled_size,
+)
 from .image_pixels import (
     SharedSourcePixels,
+    _attach_animation_metadata,
+    effective_frame_duration_ms,
     get_animation_metadata,
     get_source_identity,
     load_source_pixels,
     normalize_source_pixels,
 )
-from .gif_playback import effective_frame_duration_ms
 
 
 def layout_status_overlay(frame_rect, box_size, canvas_size, position="center", inset=8):
@@ -62,6 +66,7 @@ class AnimationDescriptor:
     presented_frames: int = 0
     dropped_frames: int = 0
     late_frames: int = 0
+    frame_times_ms: tuple = field(default=(), repr=False)
 
 
 class ImageObject:
@@ -85,6 +90,7 @@ class ImageObject:
         # _source_revision changes whenever this object accepts different
         # source pixels; transform values are checked in _display_cache_key so
         # direct assignments used by arrangement/state/swap paths are safe.
+        self._crop_reference = None
         self._source_revision = 0
         self.source_identity = None
         self.__source_pixels = None
@@ -134,6 +140,13 @@ class ImageObject:
         previous = self.__source_pixels
         if previous is not None and previous.pixels is pixels:
             return
+        metadata = get_animation_metadata(pixels)
+        same_animation = (pixels is not None and previous is not None
+                          and pixels.size == previous.pixels.size
+                          and metadata is not None and self.animation is not None
+                          and tuple(metadata.source_identity) == self.animation.source_identity)
+        if not same_animation:
+            self._crop_reference = None
         self.__source_pixels = SharedSourcePixels(pixels) if pixels is not None else None
         self.source_identity = get_source_identity(pixels)
         self._source_revision += 1
@@ -146,6 +159,28 @@ class ImageObject:
         self._clear_image_caches()
         if previous is not None:
             previous.release_owner()
+
+    @property
+    def crop_reference(self):
+        reference = self._crop_reference
+        if reference is not None:
+            try:
+                valid = (self._original_image is not None and crop_matches(
+                    reference, self._original_image.size, self.zoom_factor,
+                    (self.width, self.height), self.viewport_offset))
+            except (ValueError, TypeError, OverflowError):
+                valid = False
+            if not valid:
+                self._crop_reference = None
+        return self._crop_reference
+
+    def arrangement_crop(self):
+        """Capture geometry from committed pixels only, never decode on the GUI."""
+        if self._original_image is None:
+            raise ValueError("Image content is unavailable")
+        return self.crop_reference or capture_crop(
+            self._original_image.size, self.zoom_factor,
+            (self.width, self.height), self.viewport_offset)
 
     def _adopt_animation_metadata(self, pixels):
         metadata = get_animation_metadata(pixels)
@@ -162,10 +197,17 @@ class ImageObject:
             logical_size=tuple(metadata.logical_size),
             source_identity=tuple(metadata.source_identity),
             loop_count=metadata.loop_count,
+            frame_times_ms=metadata.frame_times_ms,
         )
         if (previous is not None
                 and previous.frame_count == descriptor.frame_count
                 and previous.source_identity == descriptor.source_identity):
+            if not descriptor.frame_times_ms and previous.frame_times_ms:
+                # Playback packets carry only this frame's delay. Keep the
+                # immutable index on committed pixels for independent copies.
+                descriptor.frame_times_ms = previous.frame_times_ms
+                _attach_animation_metadata(
+                    pixels, replace(metadata, frame_times_ms=previous.frame_times_ms))
             descriptor.request_generation = previous.request_generation
             descriptor.playing = previous.playing
             descriptor.playback_generation = previous.playback_generation
@@ -383,6 +425,7 @@ class ImageObject:
         if not self._original_image:
             self.load_image()
 
+        self._crop_reference = None
         if self._original_image:
             # Calculate the new display size based on zoom
             base_width = self._original_image.width
@@ -574,6 +617,7 @@ class ImageObject:
         geometry = fit_geometry(self._original_image.size, (width, height))
         if geometry is None:
             return False
+        self._crop_reference = None
         self.zoom_factor, self.width, self.height = geometry
         self._minimum_zoom = min(0.25, self.zoom_factor)
         self.viewport_offset = (0, 0)
@@ -588,6 +632,7 @@ class ImageObject:
         if not self._original_image:
             return False
 
+        self._crop_reference = None
         # Reset width and height to original dimensions
         self.width = max(1, self._original_image.width)
         self.height = max(1, self._original_image.height)
@@ -629,6 +674,7 @@ class ImageObject:
 
     def reset_viewport_offset(self):
         """Reset the viewport offset to (0, 0)."""
+        self._crop_reference = None
         self.viewport_offset = (0, 0)
         self._clear_image_caches()
         return True
@@ -654,6 +700,11 @@ class ImageObject:
         """Forget attempted targets so the next request starts from displayed state."""
         self._navigation_base_path = None
         self._navigation_steps = 0
+
+    def invalidate_navigation_intent(self):
+        """Forget pending navigation and reject its already queued callbacks."""
+        self._navigation_request_id += 1
+        self.reset_navigation_intent()
 
     def advance_animation_intent(self, step):
         """Clamp and record logical frame intent independently of display."""
@@ -867,6 +918,13 @@ class ImageObject:
                 raise ValueError(
                     "scene animation candidate does not match its saved frame")
 
+        reference = None
+        if "crop_reference" in record:
+            reference = CropReference.from_record(record["crop_reference"])
+            if not crop_matches(reference, pixels.size, record["zoom_factor"],
+                                (record["width"], record["height"]),
+                                record["viewport_offset"]):
+                raise ValueError("Saved crop reference does not match source and transform")
         self.source_path = record["source_path"]
         self._original_image = pixels
         self.x = record["x"]
@@ -876,6 +934,7 @@ class ImageObject:
         self.zoom_factor = record["zoom_factor"]
         self._minimum_zoom = min(0.25, self.zoom_factor)
         self.viewport_offset = tuple(record["viewport_offset"])
+        self._crop_reference = reference
         if bounds is not None:
             canvas_w, canvas_h = bounds
             if canvas_w > 0 and canvas_h > 0:
@@ -896,6 +955,7 @@ class ImageObject:
         self.zoom_factor = snapshot.zoom_factor
         self._minimum_zoom = snapshot.minimum_zoom
         self.viewport_offset = tuple(snapshot.viewport_offset)
+        self._crop_reference = getattr(snapshot, "crop_reference", None)
         if snapshot.canvas_size is not None:
             self.canvas_w, self.canvas_h = snapshot.canvas_size
         for name, value in snapshot.frame_metadata:

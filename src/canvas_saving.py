@@ -67,6 +67,7 @@ class CanvasSaveObjectSnapshot:
     viewport_offset: tuple
     normalize_orientation: bool
     animation_frame_index: object = None
+    crop_reference: object = None
 
     def record(self):
         value = {
@@ -78,6 +79,8 @@ class CanvasSaveObjectSnapshot:
             "zoom_factor": self.zoom_factor,
             "viewport_offset": list(self.viewport_offset),
         }
+        if self.crop_reference is not None:
+            value["crop_reference"] = self.crop_reference.record()
         if self.normalize_orientation:
             value["source_pixel_normalization"] = SOURCE_PIXEL_NORMALIZATION_VERSION
         if self.animation_frame_index is not None:

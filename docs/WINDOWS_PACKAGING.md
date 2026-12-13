@@ -7,7 +7,7 @@ directory is a unit: copy or extract the complete `NaguMIX` folder and start
 
 ## Locked diagnostic build
 
-Install `uv` and the current Microsoft Visual C++ v14 Redistributable (x64),
+Install uv 0.13.15 and the current Microsoft Visual C++ v14 Redistributable (x64),
 then run from the repository root in PowerShell:
 
 ```powershell
@@ -35,8 +35,10 @@ source mapping.
 ## CI packaging
 
 `windows-package` reuses the same build script with `-CI`. It uses a fresh Git
-checkout, uv 0.12.6, managed CPython 3.12.10 Windows x64 and the locked packaging
-dependencies. Its tools, Python, environment and outputs are isolated per job ID;
+checkout, uv 0.13.15, the exact managed Windows x64 CPython patch in
+[`.python-version`](../.python-version) and the locked packaging dependencies.
+The job checks the base interpreter and the synchronized environment before
+packaging. Its tools, Python, environment and outputs are isolated per job ID;
 an existing attempt directory causes failure. It shares serialization with the
 Windows GUI job but does not require that optional test job to run.
 

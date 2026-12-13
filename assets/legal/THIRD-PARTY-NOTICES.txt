@@ -1,6 +1,6 @@
 NaguMIX third-party notice index
 Pillow's complete notice was verified against its locked Windows Python 3.12
-wheel on 2026-10-30. Other copies retain their 2026-09-29 verification against
+wheel on 2026-10-30. The wxPython copy retains its 2026-09-29 verification against
 the installed Windows environment. NaguMIX's license does not replace them.
 
 Pillow 13.0.0
@@ -21,6 +21,13 @@ Python, PyInstaller and PyInstaller hooks
   PyInstaller's COPYING.txt (including its bootloader exception), and the hooks
   contribution LICENSE into this directory. Exact versions are recorded by the
   build metadata and locked dependency graph.
+
+Windows runtime
+  libffi 3.8.3: third-party/libffi-3.8.3-LICENSE.txt
+  CPython 3.12.16 native components: third-party/CPython-3.12.16-NOTICES.txt
+  Includes OpenSSL 3.5.10, Expat 2.9.0, libmpdec 2.5.1, bzip2 1.0.8,
+  liblzma (XZ Utils 5.8.5), zlib 1.4, Unicode data 15.0.0 and core credits.
+  The packaged interpreter license is third-party/LICENSE.txt.
 
 WiX Toolset 7.0.0 (optional Windows MSI/Burn installer)
   Copyright (c) .NET Foundation and contributors.

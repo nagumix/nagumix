@@ -14,7 +14,7 @@ variables:
   GIT_DEPTH: "1"
   GIT_SUBMODULE_STRATEGY: none
   DEBIAN_FRONTEND: noninteractive
-  UV_VERSION: "0.12.6"
+  UV_VERSION: "0.13.15"
   UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
   UV_LINK_MODE: copy
   UV_PYTHON_DOWNLOADS: never
@@ -31,10 +31,10 @@ unit-tests:
   timeout: 10 minutes
   cache:
     key:
-      prefix: ubuntu2404-amd64-py312-uv0126-v1
+      prefix: ubuntu2404-amd64-py312-uv01315-v1
       files:
         - uv.lock
-        - .gitlab-ci.yml
+        - .python-version
     paths:
       - .cache/uv/
       - .cache/pip/
@@ -55,7 +55,7 @@ unit-tests:
       xvfb xauth
     - python3 -m venv /tmp/ci-tools
     - '/tmp/ci-tools/bin/pip install --only-binary=:all: "uv==$UV_VERSION"'
-    - /tmp/ci-tools/bin/uv sync --locked --no-dev --no-install-project --python /usr/bin/python3
+    - bash scripts/ci_linux_python.sh /tmp/ci-tools/bin/uv
   script:
     - xvfb-run -a .venv/bin/python run_tests.py -v
   # Keep downloaded wheels: `uv cache prune --ci` would discard them and
@@ -74,13 +74,14 @@ windows-gui-tests:
     - windows-gui
   variables:
     NAGUMIX_GUI_TESTS: "1"
-    UV_PYTHON_DOWNLOADS: automatic
-    UV_PYTHON_PREFERENCE: only-managed
     UV_PYTHON_INSTALL_DIR: "$CI_PROJECT_DIR/.cache/uv-python-windows"
     UV_PROJECT_ENVIRONMENT: "$CI_PROJECT_DIR/.venv-ci-windows"
   cache:
     # Stable across lockfile changes: uv validates content and reuses unchanged wheels.
-    key: windows-amd64-py312-uv0126-v1
+    key:
+      prefix: windows-amd64-py312-uv01315-v1
+      files:
+        - .python-version
     paths:
       - .cache/uv/
       - .cache/uv-python-windows/
@@ -105,8 +106,6 @@ windows-package:
   variables:
     GIT_STRATEGY: clone
     GIT_CHECKOUT: "true"
-    UV_PYTHON_DOWNLOADS: automatic
-    UV_PYTHON_PREFERENCE: only-managed
     NAGUMIX_GUI_TESTS: "0"
   rules:
     - if: '$CI_COMMIT_TAG || $CI_PIPELINE_SOURCE == "schedule" || $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master" || $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "main" || $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "master"'

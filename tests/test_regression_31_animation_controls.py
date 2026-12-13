@@ -9,6 +9,7 @@ import wx
 from src.animation_controls import (
     ACTIVATION_PADDING_DIP,
     FADE_DURATION_MS,
+    FOCUS_NAMES,
     AnimationControlState,
     animation_control_presentation,
     layout_animation_controls,
@@ -177,7 +178,13 @@ class TestGeometryAndFade(unittest.TestCase):
         scaled = layout_animation_controls("edge", (20, 20, 100, 80),
                                            (420, 260), 2.0)
         self.assertEqual([button.name for button in small.buttons],
-                         ["previous", "play_pause", "next", "hide"])
+                         ["previous", "play_pause", "stop", "next", "pin", "hide"])
+        for button in small.buttons:
+            rect = button.rect
+            self.assertGreaterEqual(rect.width, 18)
+            self.assertLessEqual(rect.bottom, small.timeline_rect.y)
+            self.assertIs(small.button_at(rect.x, rect.y), button)
+            self.assertIs(small.button_at(rect.right - 1, rect.bottom - 1), button)
         self.assertIsNone(small.position_rect)
         self.assertGreater(scaled.panel.height, small.panel.height)
         self.assertLessEqual(small.panel.right, 150)
@@ -279,7 +286,7 @@ class TestTargetingAndInput(unittest.TestCase):
             self.assertTrue(CanvasPanel._handle_animation_control_key(
                 canvas, event))
         action.assert_called_once_with(canvas, "play_pause")
-        canvas._animation_controls.focus_index = 4
+        canvas._animation_controls.focus_index = FOCUS_NAMES.index("hide")
         tab = Event(key=wx.WXK_TAB)
         self.assertTrue(CanvasPanel._handle_animation_control_key(canvas, tab))
         self.assertIsNone(canvas._animation_controls.focus_index)
@@ -296,6 +303,41 @@ class TestTargetingAndInput(unittest.TestCase):
                                   return_value=True):
             CanvasPanel.on_key_down(canvas, event)
         step.assert_called_once_with(canvas, 1)
+
+    def test_pin_follows_only_its_object_and_explicit_transfer(self):
+        obj = positioned_object("original")
+        peer = positioned_object("peer", 700, 300)
+        for item in (obj, peer):
+            self.addCleanup(item.dispose_source_pixels)
+        canvas = ControlHarness([obj, peer], size=(960, 600))
+        state = canvas._animation_controls
+        obj.animation.playing = True
+        CanvasPanel.show_animation_controls(canvas, obj.object_id)
+        state.focus_index = FOCUS_NAMES.index("pin")
+        CanvasPanel._handle_animation_control_key(canvas, Event(key=wx.WXK_RETURN))
+        self.assertTrue(state.pinned)
+        self.assertIsNone(state.focus_index)
+        other = CanvasPanel._animation_control_layout_for(canvas, peer).panel
+        CanvasPanel._update_animation_control_hover(canvas, other.x, other.y)
+        self.assertEqual(state.target_id, obj.object_id)
+        obj.x = -500
+        CanvasPanel._update_animation_control_hover(canvas, other.x, other.y)
+        self.assertIsNone(CanvasPanel._animation_control_layout(canvas))
+        self.assertFalse(CanvasPanel._handle_animation_control_key(
+            canvas, Event(key=wx.WXK_TAB)))
+        obj.x, obj.width = 400, 200
+        panel = CanvasPanel._animation_control_layout(canvas).panel
+        self.assertEqual(panel.x + panel.width // 2, 500)
+        canvas._export_cancel_rect = (panel.x, panel.y, 56, 25)
+        moved = CanvasPanel._animation_control_layout(canvas).panel
+        self.assertTrue(moved.bottom <= panel.y or moved.y >= panel.y + 25)
+        CanvasPanel.show_animation_controls(canvas, peer.object_id)
+        self.assertEqual(state.target_id, peer.object_id)
+        self.assertTrue(state.pinned)
+        CanvasPanel._activate_animation_control(canvas, "hide")
+        self.assertFalse(state.pinned)
+        self.assertTrue(obj.animation.playing)
+        self.assertFalse(peer.animation.playing)
 
     def test_explicit_hide_requires_leave_then_reentry_and_context_reopens(self):
         obj = positioned_object("hide")
@@ -324,9 +366,11 @@ class TestTargetingAndInput(unittest.TestCase):
         CanvasPanel.show_animation_controls(canvas, obj.object_id)
         CanvasPanel._update_animation_control_hover(canvas, 100, 100)
         self.assertIs(obj._prepared_bitmap, cache)
+        CanvasPanel._activate_animation_control(canvas, "pin")
         canvas.image_objects.remove(obj)
         CanvasPanel.on_animation_control_timer(canvas, None)
         self.assertIsNone(canvas._animation_controls.target_id)
+        self.assertFalse(canvas._animation_controls.pinned)
         self.assertFalse(canvas.animation_control_timer.IsRunning())
         self.assertIsNone(CanvasPanel._animation_control_button_at(
             canvas, 100, 100))

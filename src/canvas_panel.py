@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field, replace
 # from PIL import ImageDraw
 from .image_geometry import fit_geometry
+from .arrangement_planner import LayoutInput, LayoutTask, validate_layout
 from .viewport_geometry import (
     GeometryError, from_object as viewport_from_object,
     apply_to_object as apply_viewport, resize_frame, reposition_content,
@@ -53,6 +54,7 @@ from .animation_controls import (
 )
 from .settings_manager import (
     CANVAS_BACKGROUND_DEFAULT,
+    NOTIFICATION_DEFAULTS,
     OVERLAY_TIMEOUT_DEFAULT_MS,
     OVERLAY_TIMEOUT_MAX_MS,
     OVERLAY_TIMEOUT_MIN_MS,
@@ -62,7 +64,6 @@ from . import canvas_bindings
 from .empty_canvas import draw_empty_canvas
 
 
-SUCCESS_CARD_DISMISS_MS = 2500
 _FRAME_METADATA_NAMES = (
     "frame_index", "current_frame", "frame_count", "frame_duration",
     "is_playing",
@@ -74,6 +75,50 @@ def same_canvas_object(left, right):
     if left is None or right is None:
         return False
     return left is right or left.object_id == right.object_id
+
+
+_CARD_KINDS = ("drop", "scene", "export", "save")
+_BUSY_DELAY = 0.300
+_BUSY_INTERVAL = 0.100
+
+
+def _start_feedback(canvas, operation):
+    operation.busy_due = getattr(canvas, "_monotonic", time.monotonic)() + _BUSY_DELAY
+    _reschedule_status_timer(canvas)
+
+
+def _busy_cards(canvas):
+    for kind in _CARD_KINDS:
+        operation = getattr(canvas, f"{kind}_operation", None)
+        if operation is not None and not operation.terminal and operation.busy_frame is not None:
+            yield kind, operation
+
+
+def _draw_activity(dc, operation, rect):
+    """Sweep below the stage counts without implying an estimated percentage."""
+    x, y, width, height = rect
+    segment = max(1, width // 5)
+    phase = abs(operation.busy_frame % 24 - 12)
+    offset = (width - segment) * phase // 12
+    dc.SetPen(wx.TRANSPARENT_PEN)
+    dc.SetBrush(wx.Brush(wx.Colour(218, 133, 0)))
+    dc.DrawRectangle(x, y, width, height)
+    dc.SetBrush(wx.Brush(wx.Colour(75, 48, 0)))
+    dc.DrawRectangle(x + offset, y, segment, height)
+
+
+def _draw_card_activity(canvas, dc, kind, operation):
+    if operation.busy_frame is not None:
+        rect = _activity_rect(canvas, kind)
+        if rect:
+            _draw_activity(dc, operation, rect)
+
+
+def _activity_rect(canvas, kind):
+    card = getattr(canvas, f"_{kind}_card_rect", None)
+    if card and card[2] > 24 and card[3] >= 40:
+        x, y, width, height = card
+        return wx.Rect(x + 10, y + height - 7, width - 20, 4)
 
 
 def _reschedule_status_timer(canvas, **kwargs):
@@ -169,6 +214,8 @@ class DropOperation:
     cancel_reason: str = None
     card_deadline: float = None
     card_presentation_revision: int = 0
+    busy_due: float = None
+    busy_frame: int = None
 
     def touch(self):
         self.revision += 1
@@ -231,6 +278,8 @@ class SceneLoadOperation:
     error: str = None
     card_deadline: float = None
     card_presentation_revision: int = 0
+    busy_due: float = None
+    busy_frame: int = None
 
     def touch(self):
         self.revision += 1
@@ -280,12 +329,15 @@ class ExportOperation:
     clipped: int = 0
     outside: int = 0
     failures: tuple = ()
+    awaiting_summary: bool = False
     error: str = None
     terminal: bool = False
     committed: bool = False
     revision: int = 1
     card_deadline: float = None
     card_presentation_revision: int = 0
+    busy_due: float = None
+    busy_frame: int = None
 
     def touch(self):
         self.revision += 1
@@ -306,12 +358,15 @@ class SaveOperation:
     stage: str = "hashing"
     completed: int = 0
     warnings: tuple = ()
+    awaiting_summary: bool = False
     error: str = None
     terminal: bool = False
     committed: bool = False
     revision: int = 1
     card_deadline: float = None
     card_presentation_revision: int = 0
+    busy_due: float = None
+    busy_frame: int = None
 
     def touch(self):
         self.revision += 1
@@ -336,6 +391,7 @@ class DuplicationSnapshot:
     canvas_size: tuple
     frame_metadata: tuple
     pixel_lease: object = field(repr=False, compare=False)
+    crop_reference: object = None
 
     @property
     def pixels(self):
@@ -486,6 +542,7 @@ class CanvasPanel(wx.Panel):
                  wall_clock=None):
         super().__init__(parent, style=wx.WANTS_CHARS)
         self.settings_manager = settings_manager
+        self._last_notifications = {}
         self._monotonic = monotonic_clock or time.monotonic
         self._wall_clock = wall_clock or __import__("datetime").datetime.now
         self._document_identity = 0
@@ -582,6 +639,7 @@ class CanvasPanel(wx.Panel):
         wx.CallAfter(self.SetFocus)
 
     def on_size(self, event):
+        CanvasPanel.cancel_arrangement(self)
         canvas_w, canvas_h = CanvasPanel.get_client_dimensions(self)
         if canvas_w > 0 and canvas_h > 0:
             for obj in self.image_objects:
@@ -593,7 +651,9 @@ class CanvasPanel(wx.Panel):
     def on_destroy(self, event):
         """Start terminal preload cleanup when this canvas is destroyed."""
         if event.GetEventObject() is self:
+            CanvasPanel.cancel_arrangement(self)
             CanvasPanel._cancel_viewport_gesture(self, restore=False)
+            self._overlay_shutdown = True
             self._stop_overlay_timer()
             CanvasPanel._stop_playback_timer(self)
             CanvasPanel._clear_animation_controls(self)
@@ -659,9 +719,104 @@ class CanvasPanel(wx.Panel):
 
     def prepare_canvas_edit(self, reason="canvas edited", *, clear_scene=True):
         """Invalidate a pending scene before a deliberate content edit."""
+        CanvasPanel.cancel_arrangement(self)
         CanvasPanel.cancel_scene_operation(
             self, clear=clear_scene, reason=reason)
         self._interaction_revision = getattr(self, "_interaction_revision", 0) + 1
+
+    def cancel_arrangement(self):
+        operation = getattr(self, "_arrangement_operation", None)
+        if operation is None:
+            return False
+        self._arrangement_operation = None
+        operation["task"].cancel()
+        self.file_navigator.cancel_arrangement_work(operation["key"])
+        return True
+
+    def _arrangement_signature(self):
+        """All ownership and geometry inputs, without reading source files."""
+        settings = self.settings_manager.get_arrangement_settings()
+        objects = []
+        for obj in self.image_objects:
+            animation = obj.animation
+            objects.append((
+                obj.object_id, obj.source_path, obj._source_revision,
+                obj.normalize_orientation, obj._work_generation,
+                obj._navigation_request_id,
+                obj.x, obj.y, obj.width, obj.height, obj.zoom_factor,
+                tuple(obj.viewport_offset), obj.crop_reference,
+                None if obj._original_image is None else obj._original_image.size,
+                None if animation is None else (
+                    animation.request_generation, animation.playback_generation,
+                    animation.displayed_index, animation.requested_index)))
+        return (tuple(objects), tuple(self.get_client_dimensions()),
+                settings["spacing"], settings["outer_margin"],
+                getattr(self, "_interaction_revision", 0),
+                getattr(self, "_document_identity", 0),
+                getattr(self, "_scene_generation", 0))
+
+    def begin_arrangement(self, mode):
+        if self.file_navigator.is_shutdown:
+            raise RuntimeError("The image work service has stopped.")
+        CanvasPanel._cancel_viewport_gesture(self)
+        # Capture and validate before retiring pending work. Only decoded pixels
+        # supply dimensions; geometry planning must never trigger GUI-thread I/O.
+        regions = tuple(obj.arrangement_crop() for obj in self.image_objects)
+        settings = self.settings_manager.get_arrangement_settings()
+        request = LayoutInput(regions, tuple(self.get_client_dimensions()),
+                              settings["spacing"], settings["outer_margin"], mode)
+        CanvasPanel.prepare_canvas_edit(self, "images arranged")
+        CanvasPanel._clear_animation_controls(self, keep_pin=True)
+        for obj in self.image_objects:
+            _cancel_object_work(self, obj)
+        self._arrangement_generation = getattr(self, "_arrangement_generation", 0) + 1
+        key = ("arrangement", self._arrangement_generation)
+        task = LayoutTask(request)
+        operation = {"key": key, "task": task,
+                     "signature": CanvasPanel._arrangement_signature(self)}
+        self._arrangement_operation = operation
+
+        def completed(result):
+            CanvasPanel._on_arrangement_finished(self, operation, result)
+
+        if not self.file_navigator.request_arrangement(task, key, completed):
+            CanvasPanel.cancel_arrangement(self)
+            raise RuntimeError("The arrangement could not be queued. Try again.")
+        self.Refresh()
+        return True
+
+    def _on_arrangement_finished(self, operation, result):
+        if operation is not getattr(self, "_arrangement_operation", None):
+            return False
+        self._arrangement_operation = None
+        if (self.file_navigator.is_shutdown or operation["task"].event.is_set()
+                or operation["signature"] != CanvasPanel._arrangement_signature(self)):
+            return False
+        if result is None or result.status != "success":
+            if result is not None and result.status == "canceled":
+                return False
+            wx.MessageBox(
+                "No valid arrangement was found within the search budget. "
+                "The canvas is unchanged. Try reducing spacing or margins, "
+                "or enlarging the canvas.", "Arrangement unavailable",
+                wx.OK | wx.ICON_INFORMATION, self)
+            return False
+        request = operation["task"].request
+        # Validate the entire candidate before any mutation. This GUI callback
+        # cannot interleave with save/export capture or another input event.
+        validate_layout(request, result.placements)
+        for obj, region, p in zip(self.image_objects, request.regions, result.placements):
+            obj.set_canvas_size(*request.canvas_size)
+            obj.x, obj.y = p.x, p.y
+            obj.width, obj.height = p.width, p.height
+            obj.zoom_factor = p.zoom
+            obj.viewport_offset = p.offset
+            obj._minimum_zoom = min(.25, p.zoom)
+            obj._crop_reference = region
+            obj._clear_image_caches()
+        self._interaction_revision = getattr(self, "_interaction_revision", 0) + 1
+        self.Refresh()
+        return True
 
     def _note_user_interaction(self):
         CanvasPanel.prepare_canvas_edit(self, "canvas edited")
@@ -693,7 +848,7 @@ class CanvasPanel(wx.Panel):
                 self._drop_generation, (x, y),
                 getattr(self, "_interaction_revision", 0))
             self.drop_operation = operation
-            _reschedule_status_timer(self)
+            _start_feedback(self, operation)
 
         first_index = operation.total
         supported = self.file_navigator.SUPPORTED_EXTENSIONS
@@ -846,7 +1001,7 @@ class CanvasPanel(wx.Panel):
             self._zoom_wheel_remainders.clear()
             self.selected_object = last_object
             self.start_preloading_for_object(last_object)
-            _reschedule_status_timer(self)
+        _reschedule_status_timer(self)
         self.Refresh()
         return True
 
@@ -925,45 +1080,68 @@ class CanvasPanel(wx.Panel):
 
     @staticmethod
     def _is_routine_success_card(kind, operation):
-        """Classify only complete, warning-free outcomes as transient cards."""
+        """Only complete, warning-free outcomes use the success duration."""
         if kind == "drop":
             return (operation.terminal and not operation.canceled
                     and operation.failed == 0
                     and operation.succeeded == operation.total)
         if kind == "scene":
-            return (operation.terminal and operation.stage == "complete"
+            return (operation.terminal and operation.committed and operation.stage == "complete"
                     and operation.failed == 0
                     and operation.decoded == operation.total)
         if kind == "export":
             return (operation.terminal and operation.stage == "success"
+                    and not operation.awaiting_summary
                     and operation.committed and not operation.failures
                     and operation.clipped == 0 and operation.outside == 0)
         if kind == "save":
             return (operation.terminal and operation.stage == "success"
+                    and not operation.awaiting_summary
                     and operation.committed and not operation.warnings)
         return False
 
-    def _present_success_card(self, kind, operation):
-        """Start a success deadline exactly once, when its card is painted."""
-        if (CanvasPanel._is_routine_success_card(kind, operation)
-                and operation.card_deadline is None):
-            operation.card_presentation_revision += 1
-            operation.card_deadline = (
-                self._monotonic() + SUCCESS_CARD_DISMISS_MS / 1000.0)
-            _reschedule_status_timer(self)
+    def _present_terminal_card(self, kind, operation, lines):
+        """Snapshot timing on first paint, even if the card stays until clicked."""
+        if not operation.terminal or operation.card_presentation_revision == operation.revision:
+            return
+        operation.card_presentation_revision = operation.revision
+        operation.card_deadline = None
+        manager = getattr(self, "settings_manager", None)
+        getter = getattr(manager, "get_notification_settings", None)
+        settings = getter() if getter else NOTIFICATION_DEFAULTS
+        if CanvasPanel._is_routine_success_card(kind, operation):
+            seconds = settings["success_seconds"]
+        else:
+            # A cancellation alone still waits for a click and cannot replace
+            # an earlier error. A canceled drop may also have failed entries.
+            if (getattr(operation, "stage", None) == "canceled"
+                    or (kind == "drop" and operation.canceled and not operation.failed)):
+                return
+            # Only keep the bounded visible summary, without the click hint.
+            # Reinsert so the most recently presented kind reads first.
+            self._last_notifications.pop(kind, None)
+            self._last_notifications[kind] = "\n".join(line[:512] for line in lines[:-1])
+            if not settings["hide_warnings"]:
+                return
+            seconds = settings["warning_seconds"]
+        operation.card_deadline = self._monotonic() + seconds
+        _reschedule_status_timer(self)
+
+    def last_notification_text(self):
+        """Return the last attention summary per kind, newest first."""
+        return "\n\n".join(reversed(self._last_notifications.values()))
 
     def _expire_operation_card(self, kind, operation, now):
         """Expire one current card only when its presented revision is due."""
         if (operation is None
-                or not CanvasPanel._is_routine_success_card(kind, operation)
+                or not operation.terminal
+                or operation.card_presentation_revision != operation.revision
                 or operation.card_deadline is None
                 or operation.card_deadline > now):
             return False
         current = getattr(self, f"{kind}_operation", None)
         if (current is not operation
-                or current.generation != operation.generation
-                or current.card_presentation_revision !=
-                operation.card_presentation_revision):
+                or current.generation != operation.generation):
             return False
         if kind == "drop":
             CanvasPanel._retire_drop_card(self)
@@ -1084,7 +1262,7 @@ class CanvasPanel(wx.Panel):
                 (getattr(image_object, "canvas_w", None),
                  getattr(image_object, "canvas_h", None)),
                 CanvasPanel._capture_frame_metadata(image_object),
-                lease,
+                lease, image_object.crop_reference,
             )
         except Exception:
             lease.release()
@@ -1277,6 +1455,7 @@ class CanvasPanel(wx.Panel):
 
     def begin_load_canvas_state(self, path):
         """Acknowledge and schedule transactional scene reading immediately."""
+        CanvasPanel.cancel_arrangement(self)
         if self.file_navigator.is_shutdown:
             return False
         CanvasPanel.cancel_save_operation(
@@ -1294,6 +1473,7 @@ class CanvasPanel(wx.Panel):
         request_key = self._scene_document_request_key(operation)
         operation.active_requests.add(request_key)
         self.scene_operation = operation
+        _start_feedback(self, operation)
         self.Refresh()
         callback = getattr(self, "_on_scene_document_read", None)
         if callback is None:
@@ -1306,6 +1486,7 @@ class CanvasPanel(wx.Panel):
             operation.error = "background image service rejected the request"
             operation.terminal = True
             operation.touch()
+            _reschedule_status_timer(self)
             self.Refresh()
             return False
         return True
@@ -1351,6 +1532,7 @@ class CanvasPanel(wx.Panel):
             operation.error = result.error or "reader returned no validated document"
             operation.terminal = True
             operation.touch()
+            _reschedule_status_timer(self)
             result.close()
             self.Refresh()
             return
@@ -1468,6 +1650,7 @@ class CanvasPanel(wx.Panel):
             operation.error = "one or more image sources could not be decoded"
             operation.terminal = True
             operation.touch()
+            _reschedule_status_timer(self)
             self.Refresh()
             return True
         return self._commit_scene_operation(operation)
@@ -1645,6 +1828,7 @@ class CanvasPanel(wx.Panel):
             return False
         CanvasPanel.prepare_canvas_edit(self, "images swapped")
 
+        selected._crop_reference = marked._crop_reference = None
         selected.x, marked.x = marked.x, selected.x
         selected.y, marked.y = marked.y, selected.y
         selected.width, marked.width = marked.width, selected.width
@@ -1654,7 +1838,41 @@ class CanvasPanel(wx.Panel):
         self.Refresh()
         return True
 
+    def _paint_activity_only(self, cards):
+        """Bypass the image drawing path for exposed, opaque activity strips."""
+        region = self.GetUpdateRegion()
+        strips = []
+        for kind, operation in cards:
+            rect = _activity_rect(self, kind)
+            if not rect:
+                continue
+            region.Subtract(rect)
+            strips.append((kind, operation, rect))
+        if not strips or not region.IsEmpty():
+            return False
+        dc = wx.PaintDC(self)
+        for kind, operation, rect in strips:
+            # Respect the normal z-order even when a drop lands under another card.
+            visible = wx.Region(rect)
+            for above in _CARD_KINDS[_CARD_KINDS.index(kind) + 1:]:
+                card = getattr(self, f"_{above}_card_rect", None)
+                if card:
+                    visible.Subtract(wx.Rect(*card))
+            if self._animation_controls.opacity > 0:
+                layout = CanvasPanel._animation_control_layout(self)
+                if layout:
+                    panel = layout.panel
+                    visible.Subtract(wx.Rect(panel.x, panel.y, panel.width, panel.height))
+            if not visible.IsEmpty():
+                dc.SetDeviceClippingRegion(visible)
+                _draw_activity(dc, operation, rect)
+                dc.DestroyClippingRegion()
+        return True
+
     def on_paint(self, event):
+        busy = list(_busy_cards(self))
+        if busy and self._paint_activity_only(busy):
+            return
         dc = wx.BufferedPaintDC(self)
         dc.Clear()
 
@@ -1689,6 +1907,13 @@ class CanvasPanel(wx.Panel):
             dc.SetPen(wx.Pen(wx.RED, 2, style=wx.PENSTYLE_SOLID))
             dc.SetBrush(wx.TRANSPARENT_BRUSH)
             dc.DrawRectangle(x, y, w, h)
+
+        if busy:
+            shade = wx.GraphicsContext.Create(dc)
+            shade.SetPen(wx.TRANSPARENT_PEN)
+            shade.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 56)))
+            shade.DrawRectangle(0, 0, *self.GetClientSize())
+            del shade
 
         CanvasPanel._draw_viewport_controls(self, dc)
         self._draw_canvas_navigation_status(dc)
@@ -1788,7 +2013,9 @@ class CanvasPanel(wx.Panel):
             text_y += line_h + line_gap
         if operation.terminal:
             self._drop_cancel_rect = None
-            CanvasPanel._present_success_card(self, "drop", operation)
+            CanvasPanel._present_terminal_card(self, "drop", operation, lines)
+        else:
+            _draw_card_activity(self, dc, "drop", operation)
         return True
 
     def _draw_scene_status(self, dc):
@@ -1855,13 +2082,15 @@ class CanvasPanel(wx.Panel):
             text_y += line_h + line_gap
         if operation.terminal:
             self._scene_cancel_rect = None
-            CanvasPanel._present_success_card(self, "scene", operation)
+            CanvasPanel._present_terminal_card(self, "scene", operation, lines)
+        else:
+            _draw_card_activity(self, dc, "scene", operation)
         return True
 
     def _draw_export_status(self, dc):
         """Draw export last so its Cancel action remains accessible."""
         operation = getattr(self, "export_operation", None)
-        if operation is None:
+        if operation is None or operation.awaiting_summary:
             self._export_card_rect = None
             self._export_cancel_rect = None
             return False
@@ -1886,8 +2115,10 @@ class CanvasPanel(wx.Panel):
         card_y = min(10, max(0, canvas_h - card_h))
         self._export_card_rect = (card_x, card_y, card_w, card_h)
 
-        if operation.stage == "success":
+        if CanvasPanel._is_routine_success_card("export", operation):
             bg_color = wx.Colour(55, 125, 80, 235)
+        elif operation.stage == "success":
+            bg_color = wx.Colour(180, 85, 30, 235)
         elif operation.terminal:
             bg_color = (wx.Colour(70, 130, 180, 235)
                         if operation.stage == "canceled"
@@ -1920,13 +2151,15 @@ class CanvasPanel(wx.Panel):
             text_y += line_h + line_gap
         if operation.terminal:
             self._export_cancel_rect = None
-            CanvasPanel._present_success_card(self, "export", operation)
+            CanvasPanel._present_terminal_card(self, "export", operation, lines)
+        else:
+            _draw_card_activity(self, dc, "export", operation)
         return True
 
     def _draw_save_status(self, dc):
         """Draw the current save card with one stable Cancel target."""
         operation = getattr(self, "save_operation", None)
-        if operation is None:
+        if operation is None or operation.awaiting_summary:
             self._save_card_rect = None
             self._save_cancel_rect = None
             return False
@@ -1951,7 +2184,7 @@ class CanvasPanel(wx.Panel):
         card_y = max(0, canvas_h - card_h - 10)
         self._save_card_rect = (card_x, card_y, card_w, card_h)
 
-        if operation.stage == "success" and not operation.warnings:
+        if CanvasPanel._is_routine_success_card("save", operation):
             bg_color = wx.Colour(55, 125, 80, 235)
         elif operation.stage == "success":
             bg_color = wx.Colour(180, 85, 30, 235)
@@ -1987,7 +2220,9 @@ class CanvasPanel(wx.Panel):
             text_y += line_h + line_gap
         if operation.terminal:
             self._save_cancel_rect = None
-            CanvasPanel._present_success_card(self, "save", operation)
+            CanvasPanel._present_terminal_card(self, "save", operation, lines)
+        else:
+            _draw_card_activity(self, dc, "save", operation)
         return True
 
     def _animation_control_scale(self):
@@ -2013,6 +2248,8 @@ class CanvasPanel(wx.Panel):
              image_object.width, image_object.height),
             CanvasPanel.get_client_dimensions(self),
             CanvasPanel._animation_control_scale(self),
+            cancel_rects=(rect for kind in _CARD_KINDS
+                          if (rect := getattr(self, f"_{kind}_cancel_rect", None))),
         )
 
     def _animation_control_layout(self):
@@ -2074,7 +2311,7 @@ class CanvasPanel(wx.Panel):
             release_capture()
         return True
 
-    def _clear_animation_controls(self):
+    def _clear_animation_controls(self, *, keep_pin=False):
         state = getattr(self, "_animation_controls", None)
         if state is None:
             return False
@@ -2088,9 +2325,14 @@ class CanvasPanel(wx.Panel):
         if (has_capture is not None and release_capture is not None
                 and has_capture()):
             release_capture()
-        state.target_id = None
-        state.opacity = 0.0
-        state.visible_goal = False
+        if keep_pin and CanvasPanel._pinned_animation_live(self):
+            state.opacity = 1.0
+            state.visible_goal = True
+        else:
+            state.target_id = None
+            state.pinned = False
+            state.opacity = 0.0
+            state.visible_goal = False
         state.focus_index = None
         state.hover_name = None
         state.pressed_name = None
@@ -2118,7 +2360,7 @@ class CanvasPanel(wx.Panel):
             state.hover_name = None
             state.pressed_name = None
             state.clear_timeline_drag()
-        state.visible_goal = bool(visible and target_id is not None)
+        state.visible_goal = bool((visible or state.pinned) and target_id is not None)
         state.last_update = now
         CanvasPanel._sync_animation_control_timer(self)
 
@@ -2134,11 +2376,12 @@ class CanvasPanel(wx.Panel):
                   state.suppressed_id)
         self._animation_control_pointer = (x, y)
         current_layout = CanvasPanel._animation_control_layout(self)
-        if current_layout is None and state.target_id is not None:
+        if (current_layout is None and state.target_id is not None
+                and not CanvasPanel._pinned_animation_live(self)):
             CanvasPanel._clear_animation_controls(self)
             current_layout = None
 
-        if state.retaining and current_layout is not None:
+        if state.pinned or (state.retaining and current_layout is not None):
             target_id = state.target_id
             visible = True
         elif current_layout is not None and current_layout.panel.contains(x, y):
@@ -2165,7 +2408,10 @@ class CanvasPanel(wx.Panel):
                             and layout.timeline_at(x, y) else None)
         set_tooltip = getattr(self, "SetToolTip", None)
         if set_tooltip is not None:
-            set_tooltip(CONTROL_LABELS.get(state.hover_name))
+            label = CONTROL_LABELS.get(state.hover_name)
+            if state.hover_name == "pin" and state.pinned:
+                label = "Unpin animation controls"
+            set_tooltip(label)
         after = (state.target_id, state.visible_goal, state.hover_name,
                  state.suppressed_id)
         if after != before:
@@ -2194,7 +2440,7 @@ class CanvasPanel(wx.Panel):
             return descriptor.requested_index > 0
         if name == "next":
             return descriptor.requested_index < descriptor.frame_count - 1
-        return name in ("play_pause", "hide")
+        return name in ("play_pause", "stop", "pin", "hide")
 
     def _activate_animation_control(self, name):
         state = self._animation_controls
@@ -2213,7 +2459,30 @@ class CanvasPanel(wx.Panel):
             return CanvasPanel._step_animation(self, target.object_id, 1)
         if name == "play_pause":
             return CanvasPanel._toggle_animation_playback(self, target.object_id)
+        if name == "stop":
+            descriptor = target.animation
+            descriptor.loop_repeats_completed = 0
+            descriptor.completed = False
+            if (not descriptor.playing and descriptor.requested_index == 0
+                    and descriptor.displayed_index != 0 and not state.timeline_dragging):
+                # A return to frame one is already in flight.
+                return True
+            CanvasPanel._abandon_timeline_drag(self)
+            accepted = CanvasPanel._seek_animation_frame(self, target.object_id, 0)
+            CanvasPanel._reschedule_playback_timer(self)
+            return accepted
+        if name == "pin":
+            state.pinned = not state.pinned
+            state.focus_index = None
+            pointer = self._animation_control_pointer
+            if pointer is None:
+                CanvasPanel._set_animation_control_target(self, target.object_id, state.pinned)
+            else:
+                CanvasPanel._update_animation_control_hover(self, *pointer)
+            self.Refresh()
+            return True
         if name == "hide":
+            state.pinned = False
             state.suppressed_id = str(target.object_id)
             state.focus_index = None
             state.pressed_name = None
@@ -2317,10 +2586,18 @@ class CanvasPanel(wx.Panel):
         self.Refresh()
         return True
 
+    def _pinned_animation_live(self):
+        state = self._animation_controls
+        if not state.pinned:
+            return False
+        target = CanvasPanel._animation_object_by_id(self, state.target_id)
+        return target is not None and target.is_animated
+
     def on_animation_control_timer(self, _event):
         state = self._animation_controls
         if (state.target_id is not None
-                and CanvasPanel._animation_control_layout(self) is None):
+                and CanvasPanel._animation_control_layout(self) is None
+                and not CanvasPanel._pinned_animation_live(self)):
             CanvasPanel._clear_animation_controls(self)
             self.Refresh()
             return False
@@ -2392,7 +2669,8 @@ class CanvasPanel(wx.Panel):
                 self, target, button.name)
             highlighted = (state.hover_name == button.name
                            or state.focus_index == FOCUS_NAMES.index(button.name))
-            color = (wx.Colour(44, 125, 190, alpha) if highlighted
+            pinned = button.name == "pin" and state.pinned
+            color = (wx.Colour(44, 125, 190, alpha) if highlighted or pinned
                      else wx.Colour(65, 69, 75, alpha))
             if not enabled:
                 color = wx.Colour(50, 53, 58, alpha)
@@ -2437,6 +2715,22 @@ class CanvasPanel(wx.Panel):
                         wx.Point(cx + extent, cy),
                         wx.Point(cx - extent, cy + extent),
                     ])
+            elif button.name == "stop":
+                dc.DrawRectangle(cx - extent, cy - extent, 2 * extent, 2 * extent)
+            elif button.name == "pin":
+                # Solid pushpin when latched, outline when available.
+                if not pinned:
+                    dc.SetBrush(wx.TRANSPARENT_BRUSH)
+                half = max(2, extent // 2)
+                dc.DrawPolygon([
+                    wx.Point(cx - half, cy - extent),
+                    wx.Point(cx + half, cy - extent),
+                    wx.Point(cx + half, cy - 1),
+                    wx.Point(cx + extent, cy + 1),
+                    wx.Point(cx - extent, cy + 1),
+                    wx.Point(cx - half, cy - 1),
+                ])
+                dc.DrawLine(cx, cy + 1, cx, cy + extent + 2)
             else:
                 dc.DrawLine(cx - extent, cy - extent,
                             cx + extent, cy + extent)
@@ -2456,27 +2750,34 @@ class CanvasPanel(wx.Panel):
                     max(2, radius // 2))
 
             dc.SetTextForeground(wx.Colour(245, 245, 245, alpha))
-            label = presentation.frame_label
-            if presentation.pending_label is not None:
-                label = f"{label} · {presentation.pending_label}"
-            extent = dc.GetTextExtent(label)
-            try:
-                text_w, text_h = extent.width, extent.height
-            except AttributeError:
-                text_w, text_h = extent
-            if text_w > timeline.width:
-                label = (f"{presentation.displayed_index + 1}/"
-                         f"{descriptor.frame_count}")
-                if presentation.pending_label is not None:
-                    label += f" → {presentation.requested_index + 1}"
-                extent = dc.GetTextExtent(label)
-                try:
-                    text_w, text_h = extent.width, extent.height
-                except AttributeError:
-                    text_w, text_h = extent
-            dc.DrawText(
-                label, timeline.x + max(0, (timeline.width - text_w) // 2),
-                timeline.y + max(0, (track.y - timeline.y - text_h) // 2))
+            frame = presentation.frame_label
+            if presentation.pending_label:
+                frame += f" · {presentation.pending_label}"
+            labels = [frame, presentation.time_label] if layout.compact else [
+                f"{frame}    {presentation.time_label}"]
+            original_font = dc.GetFont()
+            font = wx.Font(original_font)
+            for size in (9, 8, 7):
+                font.SetPointSize(size)
+                dc.SetFont(font)
+                widths = [dc.GetTextExtent(line)[0] for line in labels]
+                line_height = dc.GetTextExtent("0")[1]
+                if (max(widths) <= timeline.width - 2
+                        and line_height * len(labels) <= track.y - timeline.y):
+                    break
+            if max(widths) > timeline.width - 2:
+                # Preserve all three values even for long GIFs on narrow panels.
+                frame = f"{presentation.displayed_index + 1}/{descriptor.frame_count}"
+                if presentation.pending_label:
+                    frame += f" → {presentation.requested_index + 1}"
+                timing = presentation.time_label.replace(" ", "")
+                labels = [frame, timing] if layout.compact else [f"{frame}  {timing}"]
+                widths = [dc.GetTextExtent(line)[0] for line in labels]
+            y = timeline.y + max(0, (track.y - timeline.y - line_height * len(labels)) // 2)
+            for line, width in zip(labels, widths):
+                dc.DrawText(line, timeline.x + max(0, (timeline.width - width) // 2), y)
+                y += line_height
+            dc.SetFont(original_font)
 
             track_y = track.y + track.height // 2
             dc.SetPen(wx.Pen(wx.Colour(105, 110, 116, alpha),
@@ -2627,6 +2928,7 @@ class CanvasPanel(wx.Panel):
             "object_id": obj.object_id, "source_token": CanvasPanel._viewport_source_token(obj),
             "kind": kind, "handle": handle, "point": tuple(point),
             "start": start, "changed": False,
+            "crop_reference": obj.crop_reference,
         }
         if not self.HasCapture():
             self.CaptureMouse()
@@ -2641,6 +2943,7 @@ class CanvasPanel(wx.Panel):
         obj = CanvasPanel._viewport_target(self, gesture) if restore else None
         if obj is not None and gesture["changed"]:
             apply_viewport(obj, gesture["start"])
+            obj._crop_reference = gesture["crop_reference"]
         if self.HasCapture():
             self.ReleaseMouse()
         self._viewport_pointer = None
@@ -2707,6 +3010,9 @@ class CanvasPanel(wx.Panel):
             CanvasPanel._activate_animation_control(self, control.name)
             return
 
+        controls = getattr(self, "_animation_controls", None)
+        if controls is not None and controls.pinned:
+            controls.focus_index = None
         if CanvasPanel._handle_save_card_click(self, mouse_x, mouse_y):
             self.SetFocus()
             event.Skip()
@@ -3078,6 +3384,10 @@ class CanvasPanel(wx.Panel):
         if committed_geometry != geometry:
             raise AssertionError("GIF frame commit changed object geometry")
         descriptor = image_object.animation
+        controls = getattr(self, "_animation_controls", None)
+        if (controls is not None and controls.target_id == str(image_object.object_id)
+                and descriptor.source_identity != tuple(source_identity)):
+            controls.pinned = False
         image_object.set_status_overlay(
             f"Frame {descriptor.displayed_index + 1}/{descriptor.frame_count}",
             "info", operation="animation")
@@ -3293,6 +3603,9 @@ class CanvasPanel(wx.Panel):
         shift = getattr(event, "ShiftDown", lambda: False)()
         modified = (getattr(event, "ControlDown", lambda: False)()
                     or getattr(event, "AltDown", lambda: False)())
+        if state.pinned and CanvasPanel._animation_control_layout(self) is None:
+            state.focus_index = None
+            return False
         if keycode == wx.WXK_TAB and not modified:
             if (state.focus_index is None
                     and state.target_id is not None
@@ -3757,20 +4070,21 @@ class CanvasPanel(wx.Panel):
                 logging.debug(f"Selected object has no overlay: show_status_overlay={self.selected_object.show_status_overlay}")
 
     def on_overlay_timer(self, event):
-        """Expire current object statuses/cards and wake for the next deadline."""
+        """Expire visible statuses and advance only due activity strips."""
+        if getattr(self, "_overlay_shutdown", False):
+            return
         now = getattr(self, "_monotonic", time.monotonic)()
-        cleared_any = False
+        refresh_canvas = False
         for obj in tuple(self.image_objects):
             if obj.expire_status_if_due(now):
                 logging.debug(
                     "Timer clearing expired overlay from object id=%s", id(obj))
-                cleared_any = True
+                refresh_canvas = True
 
-        for kind in ("drop", "scene", "export", "save"):
+        for kind in _CARD_KINDS:
             operation = getattr(self, f"{kind}_operation", None)
             if CanvasPanel._expire_operation_card(self, kind, operation, now):
-                logging.debug("Timer retiring expired %s success card", kind)
-                cleared_any = True
+                refresh_canvas = True
 
         # Older headless cache-test doubles called this handler without the
         # timer/deadline contract. Keep that compatibility path isolated from
@@ -3781,9 +4095,23 @@ class CanvasPanel(wx.Panel):
                 if (obj.show_status_overlay and obj.status_type != 'processing'
                         and obj.status_deadline is None):
                     obj.clear_status_overlay()
-                    cleared_any = True
+                    refresh_canvas = True
 
-        if cleared_any:
+        for kind in _CARD_KINDS:
+            operation = getattr(self, f"{kind}_operation", None)
+            if (operation is None or operation.terminal or operation.busy_due is None
+                    or now < operation.busy_due):
+                continue
+            if operation.busy_frame is None:
+                operation.busy_frame = 0
+                refresh_canvas = True  # Paint the shared shade on first exposure.
+            else:
+                operation.busy_frame += 1
+                rect = _activity_rect(self, kind)
+                if rect and not refresh_canvas:
+                    self.RefreshRect(rect, eraseBackground=False)
+            operation.busy_due = now + _BUSY_INTERVAL
+        if refresh_canvas:
             self.Refresh()
         _reschedule_status_timer(self, now=now)
 
@@ -3792,7 +4120,8 @@ class CanvasPanel(wx.Panel):
         getter = getattr(self.settings_manager, "get_overlay_timeout_ms", None)
         if getter is not None:
             return getter()
-        raw = self.settings_manager.get_setting("UI", "overlay_timeout_ms", "1500")
+        raw = self.settings_manager.get_setting(
+            "UI", "overlay_timeout_ms", str(OVERLAY_TIMEOUT_DEFAULT_MS))
         try:
             value = int(str(raw).strip())
         except (TypeError, ValueError):
@@ -3834,15 +4163,22 @@ class CanvasPanel(wx.Panel):
                 and obj.status_deadline is not None)
         ]
         deadlines.extend(
+            operation.busy_due
+            for kind in _CARD_KINDS
+            for operation in (getattr(self, f"{kind}_operation", None),)
+            if operation is not None and not operation.terminal and operation.busy_due is not None
+        )
+        deadlines.extend(
             operation.card_deadline
-            for kind in ("drop", "scene", "export", "save")
+            for kind in _CARD_KINDS
             for operation in (getattr(self, f"{kind}_operation", None),)
             if (operation is not None
-                and CanvasPanel._is_routine_success_card(kind, operation)
+                and operation.terminal
+                and operation.card_presentation_revision == operation.revision
                 and operation.card_deadline is not None)
         )
         self._stop_overlay_timer()
-        if not deadlines:
+        if not deadlines or getattr(self, "_overlay_shutdown", False):
             return
         delay_ms = max(1, math.ceil((min(deadlines) - now) * 1000))
         self.overlay_clear_timer.Start(delay_ms, wx.TIMER_ONE_SHOT)
@@ -3900,11 +4236,27 @@ class CanvasPanel(wx.Panel):
         if image_object and image_object.source_path:
             self.file_navigator.request_preloading(image_object.source_path)
 
+    def on_cycling_order_changed(self):
+        """Retire old folder navigation while keeping unrelated work running."""
+        self.file_navigator.invalidate_cycling_order()
+        cleared_status = False
+        for obj in self.image_objects:
+            _cancel_navigation_decode(self, obj)
+            obj.invalidate_navigation_intent()
+            if obj.status_operation == "navigation" and obj.status_type == "processing":
+                obj.clear_status_overlay()
+                cleared_status = True
+        if cleared_status:
+            _reschedule_status_timer(self)
+            self.Refresh()
+        self.start_preloading_for_object(self.selected_object)
+
     def on_settings_changed(self):
         """Handle settings changes - refresh caches and restart preloading."""
+        CanvasPanel.cancel_arrangement(self)
         CanvasPanel._reset_zoom_wheel_remainder(self)
         CanvasPanel._cancel_viewport_gesture(self)
-        CanvasPanel._clear_animation_controls(self)
+        CanvasPanel._clear_animation_controls(self, keep_pin=True)
         CanvasPanel.cancel_scene_operation(
             self, reason="settings changed while the scene was loading")
         CanvasPanel.cancel_export_operation(
@@ -3931,7 +4283,9 @@ class CanvasPanel(wx.Panel):
 
     def shutdown_preloading(self):
         """Initiate nonblocking terminal shutdown of navigator-owned work."""
+        CanvasPanel.cancel_arrangement(self)
         CanvasPanel._cancel_viewport_gesture(self, restore=False)
+        self._overlay_shutdown = True
         self._stop_overlay_timer()
         CanvasPanel._stop_playback_timer(self)
         CanvasPanel._clear_animation_controls(self)
@@ -3994,6 +4348,7 @@ class CanvasPanel(wx.Panel):
             snapshot.height, len(snapshot.objects), cancellation, request_key,
             document_identity, naming_request)
         self.export_operation = operation
+        _start_feedback(self, operation)
 
         def dispatch_progress(progress):
             self.file_navigator._result_dispatch(
@@ -4010,6 +4365,8 @@ class CanvasPanel(wx.Panel):
         if not self.file_navigator.request_export(task, request_key, callback):
             task.cancel_before_start()
             self.export_operation = None
+            _reschedule_status_timer(self)
+            self.Refresh()
             raise RuntimeError("The export could not be queued.")
         return True
 
@@ -4040,6 +4397,7 @@ class CanvasPanel(wx.Panel):
         operation.clipped = result.clipped
         operation.outside = result.outside
         operation.failures = result.failures
+        operation.awaiting_summary = False
         operation.error = result.error
         operation.committed = result.committed
         operation.stage = result.status
@@ -4049,6 +4407,7 @@ class CanvasPanel(wx.Panel):
                 operation.document_identity, operation.naming_request,
                 filename_base(operation.destination))
         operation.touch()
+        _reschedule_status_timer(self)
         self.Refresh()
         return True
 
@@ -4066,6 +4425,9 @@ class CanvasPanel(wx.Panel):
                 operation.error = reason
                 operation.terminal = True
             else:
+                # Replacement won the race. Wait for the worker's clipping counts.
+                operation.awaiting_summary = True
+                self._export_card_rect = self._export_cancel_rect = None
                 operation.stage = "success"
                 operation.committed = True
                 operation.terminal = True
@@ -4166,7 +4528,7 @@ class CanvasPanel(wx.Panel):
                 None if identity is None else tuple(identity),
                 obj.x, obj.y, obj.width, obj.height, obj.zoom_factor,
                 tuple(obj.viewport_offset), bool(obj.normalize_orientation),
-                frame_index))
+                frame_index, obj.crop_reference))
         return CanvasSaveSnapshot(
             tuple(objects), bool(include_file_identification))
 
@@ -4196,6 +4558,7 @@ class CanvasPanel(wx.Panel):
             snapshot.include_file_identification,
             stage="hashing" if snapshot.include_file_identification else "writing")
         self.save_operation = operation
+        _start_feedback(self, operation)
 
         def dispatch_progress(progress):
             self.file_navigator._result_dispatch(
@@ -4213,6 +4576,8 @@ class CanvasPanel(wx.Panel):
         if not self.file_navigator.request_canvas_save(task, request_key, callback):
             task.cancel_before_start()
             self.save_operation = None
+            _reschedule_status_timer(self)
+            self.Refresh()
             raise RuntimeError("The canvas save could not be queued.")
         return True
 
@@ -4240,6 +4605,7 @@ class CanvasPanel(wx.Panel):
         operation.completed = result.completed
         operation.total = result.total
         operation.warnings = result.warnings
+        operation.awaiting_summary = False
         operation.error = result.error
         operation.committed = result.committed
         operation.stage = result.status
@@ -4268,6 +4634,9 @@ class CanvasPanel(wx.Panel):
                 operation.error = reason
                 operation.terminal = True
             else:
+                # The file is committed, but fingerprint warnings may still follow.
+                operation.awaiting_summary = True
+                self._save_card_rect = self._save_cancel_rect = None
                 operation.stage = "success"
                 operation.committed = True
                 operation.terminal = True

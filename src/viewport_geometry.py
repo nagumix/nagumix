@@ -86,6 +86,7 @@ def apply_to_object(obj, geometry):
     obj.x, obj.y, obj.width, obj.height = f.x, f.y, f.width, f.height
     obj.viewport_offset = geometry.offset
     if pixels_changed:
+        obj._crop_reference = None
         obj._clear_image_caches()
 
 

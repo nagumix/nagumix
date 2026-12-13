@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from PIL import Image, ImageOps, features
 
 
+DEFAULT_FRAME_DURATION_MS = 100
 SOURCE_PIXEL_NORMALIZATION_VERSION = 1
 ANIMATION_METADATA_KEY = "_nagumix_animation_metadata"
 SOURCE_IDENTITY_METADATA_KEY = "_nagumix_source_identity"
@@ -29,6 +30,8 @@ class AnimationFrameMetadata:
     # GIF repeat count after the first pass. Missing metadata is ``None``;
     # zero means repeat indefinitely.
     loop_count: object = None
+    # Frame starts followed by the exclusive end of one pass, in milliseconds.
+    frame_times_ms: tuple = ()
 
 
 class AnimationSourceChangedError(OSError):
@@ -89,9 +92,64 @@ def _attach_source_identity(pixels, identity):
     return pixels
 
 
-def _gif_frame_metadata(source, path, frame_index, *, source_identity=None):
-    """Read GIF sequence metadata after Pillow has positioned the decoder."""
-    frame_count = int(getattr(source, "n_frames", 1))
+def effective_frame_duration_ms(value):
+    """Honor positive GIF durations and use the confirmed 100 ms fallback."""
+    try:
+        duration = int(value)
+    except (TypeError, ValueError):
+        duration = 0
+    return duration if duration > 0 else DEFAULT_FRAME_DURATION_MS
+
+
+def _gif_frame_times(stream):
+    """Count frames and collect delays in one worker-side GIF block walk.
+
+    Pillow's n_frames also walks all the data blocks but discards the delays.
+    Skip palettes and compressed sub-blocks without decoding any more pixels.
+    Restore the fresh decoder's stream position even on an unfamiliar layout.
+    """
+    position = stream.tell()
+    try:
+        stream.seek(0)
+        flags = stream.read(13)[10]  # Packed field after signature, width and height
+        if flags & 0x80:
+            stream.seek(3 << ((flags & 7) + 1), os.SEEK_CUR)
+        times = [0]
+        delay = None
+        while True:
+            marker = stream.read(1)
+            if marker in (b";", b""):
+                return tuple(times) if len(times) > 1 else ()
+            if marker == b"!":
+                extension = stream.read(1)
+                if extension == b"\xf9":  # Graphic Control Extension
+                    block = stream.read(6)
+                    if len(block) != 6 or block[0] != 4 or block[-1] != 0:
+                        return ()
+                    delay = int.from_bytes(block[2:4], "little") * 10
+                    continue
+            elif marker == b",":
+                flags = stream.read(9)[8]
+                if flags & 0x80:
+                    stream.seek(3 << ((flags & 7) + 1), os.SEEK_CUR)
+                stream.read(1)  # LZW minimum code size
+                times.append(times[-1] + effective_frame_duration_ms(delay))
+                delay = None
+            else:
+                return ()
+            # Image data and other extensions use size-prefixed sub-blocks.
+            while size := stream.read(1)[0]:
+                stream.read(size)
+    except (IndexError, OSError):
+        return ()
+    finally:
+        stream.seek(position)
+
+
+def _gif_frame_metadata(source, path, frame_index, *, frame_times_ms,
+                        source_identity=None):
+    """Keep the normal Pillow count and working controls if timing is unavailable."""
+    frame_count = len(frame_times_ms) - 1 if frame_times_ms else source.n_frames
     if frame_count <= 1:
         return None
     duration = source.info.get("duration", 0)
@@ -115,6 +173,7 @@ def _gif_frame_metadata(source, path, frame_index, *, source_identity=None):
             else tuple(source_identity)
         ),
         loop_count=loop_count,
+        frame_times_ms=frame_times_ms,
     )
 
 
@@ -323,7 +382,8 @@ def load_source_pixels(path, *, apply_orientation=True, capture_animation=True):
                 source.seek(0)
             animation_metadata = (
                 _gif_frame_metadata(
-                    source, native_path, 0, source_identity=source_identity)
+                    source, native_path, 0, source_identity=source_identity,
+                    frame_times_ms=_gif_frame_times(stream))
                 if (capture_animation
                     and getattr(source, "format", None) == "GIF")
                 else None
@@ -365,17 +425,19 @@ def load_animation_frame(path, frame_index, *, expected_source_identity=None):
             "the GIF source changed while its frame was requested",
             phase="before",
         )
-    with Image.open(native_path) as source:
+    with open(native_path, "rb") as stream, Image.open(stream) as source:
         if getattr(source, "format", None) != "GIF":
             raise ValueError("the selected source is not a GIF")
-        frame_count = int(getattr(source, "n_frames", 1))
+        times = _gif_frame_times(stream)
+        frame_count = len(times) - 1 if times else source.n_frames
         if frame_count <= 1:
             raise ValueError("the selected GIF has only one frame")
         if not 0 <= int(frame_index) < frame_count:
             raise IndexError(
                 f"GIF frame {frame_index} is outside 0..{frame_count - 1}")
         source.seek(int(frame_index))
-        metadata = _gif_frame_metadata(source, native_path, int(frame_index))
+        metadata = _gif_frame_metadata(
+            source, native_path, int(frame_index), frame_times_ms=times)
         if metadata.source_identity != source_identity:
             raise AnimationSourceChangedError(
                 "the GIF source changed while its frame was decoded",

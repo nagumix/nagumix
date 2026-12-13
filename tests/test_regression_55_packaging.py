@@ -14,6 +14,7 @@ from src.app import configure_logging
 from src.settings_manager import SettingsManager
 from src.package_diagnostics import write_package_diagnostics
 from scripts import prepare_release_inputs
+from scripts.verify_windows_payload import verify_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +94,41 @@ class PackagingDefinitionTests(unittest.TestCase):
         for name in ("libheif-", "libde265-", "libx265-", "_pillow_heif"):
             self.assertIn(name, verifier)
 
+    def test_native_payload_requires_exact_indexed_notices(self):
+        for binary, filename in (
+            ("LibFFI-8.DLL", "libffi-3.8.3-LICENSE.txt"),
+            ("PyExpat.PYD", "CPython-3.12.16-NOTICES.txt"),
+        ):
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as temp:
+                bundle = Path(temp) / "NaguMIX"
+                report = Path(temp) / "report.json"
+                legal = bundle / "_internal/assets/legal"
+                notice = legal / "third-party" / filename
+                notice.parent.mkdir(parents=True)
+                (bundle / "_internal" / binary).touch()
+                index = legal / "THIRD-PARTY-NOTICES.txt"
+                text = (ROOT / "assets/legal" / index.name).read_text(encoding="utf-8")
+                index.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, filename):
+                    verify_payload(bundle, report)
+                for damaged in (b"", b"obsolete license"):
+                    notice.write_bytes(damaged)
+                    with self.assertRaisesRegex(SystemExit, filename):
+                        verify_payload(bundle, report)
+                notice.write_bytes((ROOT / "assets/legal/third-party" / filename).read_bytes())
+                self.assertEqual(verify_payload(bundle, report), report)
+                index.write_text(text.replace(filename, "old.txt"), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "Missing notice entry"):
+                    verify_payload(bundle, report)
+
+    def test_unreviewed_libffi_is_rejected_anywhere_in_payload(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp) / "NaguMIX"
+            (bundle / "nested").mkdir(parents=True)
+            (bundle / "nested" / "LIBFFI-9.dll").touch()
+            with self.assertRaisesRegex(SystemExit, "Unexpected libffi"):
+                verify_payload(bundle, Path(temp) / "report.json")
+
     def test_release_input_version_comes_from_project_metadata(self):
         metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn(f'version = "{prepare_release_inputs.project_version()}"', metadata)
@@ -111,6 +147,12 @@ class PackagingDefinitionTests(unittest.TestCase):
             with ZipFile(archive) as source_zip:
                 prefix = f'NaguMIX-{manifest["version"]}/'
                 self.assertTrue(all(name.startswith(prefix) for name in source_zip.namelist()))
+
+                for filename in ("THIRD-PARTY-NOTICES.txt", "third-party/libffi-3.8.3-LICENSE.txt",
+                                 "third-party/CPython-3.12.16-NOTICES.txt"):
+                    relative = "assets/legal/" + filename
+                    self.assertEqual(source_zip.read(prefix + relative),
+                                     prepare_release_inputs.index_bytes(relative))
 
     def test_package_diagnostics_decode_pixels_and_find_resources(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -6,6 +6,8 @@ import os
 import re
 import tempfile
 
+from .image_geometry import CropReference, crop_matches
+
 
 class CanvasStateError(ValueError):
     """A document cannot safely be interpreted as canvas state."""
@@ -58,6 +60,15 @@ def validate_state(data):
         if not isinstance(offset, (list, tuple)) or len(offset) != 2:
             raise CanvasStateError(f"{prefix}: viewport_offset must contain two integers.")
         record["viewport_offset"] = [pixel("viewport_offset", value, 0) for value in offset]
+        if "crop_reference" in item:
+            try:
+                reference = CropReference.from_record(item["crop_reference"])
+                if not crop_matches(reference, reference.source_size, zoom,
+                                    (record["width"], record["height"]), offset):
+                    raise ValueError("crop reference disagrees with transform")
+                record["crop_reference"] = reference.record()
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise CanvasStateError(f"{prefix}: invalid crop reference.") from exc
         normalization = item.get("source_pixel_normalization")
         if normalization is not None:
             if type(normalization) is not int or normalization != 1:

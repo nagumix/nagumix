@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
     env:
       DEBIAN_FRONTEND: noninteractive
-      UV_VERSION: "0.12.6"
+      UV_VERSION: "0.13.15"
       UV_CACHE_DIR: ${{ github.workspace }}/.cache/uv
       UV_LINK_MODE: copy
       UV_PYTHON_DOWNLOADS: never
@@ -35,8 +35,8 @@ jobs:
           path: |
             .cache/uv
             ~/.cache/pip
-          key: ubuntu2404-amd64-py312-uv0126-${{ hashFiles('uv.lock') }}
-          restore-keys: ubuntu2404-amd64-py312-uv0126-
+          key: ubuntu2404-amd64-py312-uv01315-${{ hashFiles('uv.lock', '.python-version') }}
+          restore-keys: ubuntu2404-amd64-py312-uv01315-
       - name: Install native dependencies
         run: |
           sudo apt-get update -qq
@@ -48,6 +48,6 @@ jobs:
         run: |
           python3 -m venv /tmp/nagumix-ci-tools
           /tmp/nagumix-ci-tools/bin/pip install --only-binary=:all: "uv==$UV_VERSION"
-          /tmp/nagumix-ci-tools/bin/uv sync --locked --no-dev --no-install-project --python /usr/bin/python3
+          bash scripts/ci_linux_python.sh /tmp/nagumix-ci-tools/bin/uv
       - name: Run tests
         run: xvfb-run -a .venv/bin/python run_tests.py -v

@@ -4,7 +4,12 @@ import configparser
 import wx
 from wx.lib.colourselect import ColourSelect, EVT_COLOURSELECT
 
-from .settings_manager import APPEARANCE_MODES, OBJECT_INFO_POSITIONS, SORT_METHODS, CANVAS_BACKGROUND_DEFAULT
+from .settings_manager import (
+    APPEARANCE_MODES, ARRANGEMENT_MAX_PX, ARRANGEMENT_MIN_PX,
+    CANVAS_BACKGROUND_DEFAULT, CARD_MAX_SECONDS, CARD_MIN_SECONDS,
+    OBJECT_INFO_POSITIONS, OVERLAY_TIMEOUT_MAX_MS, OVERLAY_TIMEOUT_MIN_MS,
+    SORT_CHOICES, SORT_METHODS,
+)
 from .brand_resources import set_window_icon
 from .legal_resources import (
     LEGAL_DOCUMENTS, LICENSE_IDENTIFIER, PUBLIC_SOURCE_ORGANIZATION_URL,
@@ -22,16 +27,7 @@ OBJECT_INFO_POSITION_LABELS = (
 )
 
 
-SORT_METHOD_LABELS = (
-    "Natural Order (ascending)",
-    "Natural Order (descending)",
-    "Alphabetical (A-Z)",
-    "Alphabetical (Z-A)",
-    "Modification Date (oldest first)",
-    "Modification Date (newest first)",
-    "File Size (smallest first)",
-    "File Size (largest first)",
-)
+SORT_METHOD_LABELS = tuple(label for _, label in SORT_CHOICES)
 
 
 CHOICE_VALUES = {"mode": APPEARANCE_MODES, "sort": SORT_METHODS,
@@ -46,8 +42,8 @@ class SettingsDialog(wx.Dialog):
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         set_window_icon(self)
         self.settings_manager = settings_manager
-        self.saved = settings_manager.get_dialog_draft()
-        self.draft = dict(self.saved)
+        self.draft = settings_manager.get_dialog_draft()
+        self.reset_pending = False
         controller = getattr(wx.GetApp(), "dialog_appearance", None)
         self.appearance_controller = controller
         mode = settings_manager.get_appearance_mode()
@@ -112,20 +108,26 @@ class SettingsDialog(wx.Dialog):
         right.Add(self.book, 1, wx.EXPAND)
         footer = style(wx.Panel(self))
         footer.SetMinSize(dip(self, (-1, SPACING["actions"])))
+        footer_content = wx.BoxSizer(wx.VERTICAL)
         actions = wx.BoxSizer(wx.HORIZONTAL)
         self.note = label(footer, "Changes take effect when you save.", 11, muted=True)
-        actions.Add(self.note, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, dip(self, 24))
+        footer_content.Add(self.note, 0, wx.LEFT | wx.TOP, dip(self, 8))
+        self.reset_button = style(wx.Button(footer, label="Reset to Defaults"))
+        self.reset_button.SetToolTip("Resets all settings shown here. Save to apply.")
+        self.reset_button.Bind(wx.EVT_BUTTON, self.on_reset)
+        actions.Add(self.reset_button, 0, wx.ALIGN_CENTER_VERTICAL)
+        actions.AddStretchSpacer()
         cancel = style(wx.Button(footer, wx.ID_CANCEL, "Cancel"))
         save = wx.Button(footer, wx.ID_OK, "Save")
         save.SetDefault()
         for button in (cancel, save):
             button.SetMinSize(dip(self, (73, 36)))
             actions.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, dip(self, 8))
-        actions.AddSpacer(dip(self, 16))
         self.cancel_button, self.save_button = cancel, save
         self.Bind(wx.EVT_BUTTON, self.on_cancel, id=wx.ID_CANCEL)
         self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)
-        footer.SetSizer(actions)
+        footer_content.Add(actions, 0, wx.EXPAND | wx.ALL, dip(self, 8))
+        footer.SetSizer(footer_content)
         right.Add(footer, 0, wx.EXPAND)
         outer.Add(right, 1, wx.EXPAND)
         self.SetSizer(outer)
@@ -156,7 +158,7 @@ class SettingsDialog(wx.Dialog):
         return panel, body
 
     def field(self, panel, body, key, title, help_text, kind="number", choices=None,
-              minimum=0, maximum=1000, unit=None):
+              minimum=0, maximum=None, unit=None):
         body.Add(label(panel, title, 14, True), 0)
         self.help(panel, body, help_text)
         body.AddSpacer(dip(self, 12))
@@ -168,6 +170,11 @@ class SettingsDialog(wx.Dialog):
         elif kind == "bool":
             control = wx.CheckBox(panel, label="Enabled")
             control.SetValue(self.draft[key])
+        elif kind == "seconds":
+            control = wx.SpinCtrlDouble(
+                panel, min=CARD_MIN_SECONDS, max=CARD_MAX_SECONDS,
+                initial=self.draft[key], inc=0.1, size=dip(self, (86, -1)))
+            control.SetDigits(1)
         else:
             control = wx.SpinCtrl(panel, min=minimum, max=maximum, initial=self.draft[key],
                                   size=dip(self, (86, -1)))
@@ -175,7 +182,7 @@ class SettingsDialog(wx.Dialog):
         # must share the platform's natural height rather than a field's height.
         style(control, "surface" if kind == "bool" else "control")
         control.SetName(title)
-        if kind in ("number", "bool"):
+        if kind in ("number", "bool", "seconds"):
             control.SetMinSize(control.GetBestSize())
         else:
             control.SetMinSize(dip(self, (-1, 36)))
@@ -223,7 +230,9 @@ class SettingsDialog(wx.Dialog):
         self.help(panel, body, "Choose a color or enter its hex code.", 11)
         self.responsive_rows.append(color_row)
         panel, body = self.group(0, "On-image information")
-        self.field(panel, body, "timeout", "Status duration", "How long zoom and wraparound messages stay visible.", minimum=100, maximum=10000, unit="ms")
+        self.field(panel, body, "timeout", "Status duration",
+                   "How long zoom and wraparound messages stay visible.",
+                   minimum=OVERLAY_TIMEOUT_MIN_MS, maximum=OVERLAY_TIMEOUT_MAX_MS, unit="ms")
         self.help(panel, body, "Running operations stay visible until they finish or are canceled.", 11)
         body.AddSpacer(dip(self, 20))
         position_row = wx.BoxSizer(wx.HORIZONTAL)
@@ -246,6 +255,21 @@ class SettingsDialog(wx.Dialog):
         self.responsive_rows.append(position_row)
         choice.Bind(wx.EVT_CHOICE, self.position_changed)
 
+        panel, body = self.group(0, "Operation notifications")
+        self.field(panel, body, "success_seconds", "Success duration",
+                   "After adding images, loading, saving or exporting.",
+                   "seconds", unit="seconds")
+        body.AddSpacer(dip(self, 20))
+        hide = self.field(panel, body, "hide_warnings", "Auto-hide warnings and errors",
+                          "Includes partial results. Leave off to dismiss by clicking.",
+                          "bool")
+        body.AddSpacer(dip(self, 20))
+        duration = self.field(panel, body, "warning_seconds", "Hide after",
+                              "Reopen details from Last notification… in the canvas menu.",
+                              "seconds", unit="seconds")
+        duration.Enable(hide.GetValue())
+        hide.Bind(wx.EVT_CHECKBOX, lambda event: duration.Enable(event.IsChecked()))
+
     def navigation(self):
         panel, body = self.group(1, "Browsing")
         self.field(panel, body, "wheel", "Mouse wheel navigation", "Select an image, then scroll to the next or previous file.", "bool")
@@ -258,10 +282,16 @@ class SettingsDialog(wx.Dialog):
 
     def arrangement(self):
         panel, body = self.group(2, "Spacing")
-        self.field(panel, body, "spacing", "Spacing between images", "The reserved gap between neighboring images.", unit="px")
+        self.field(panel, body, "spacing", "Spacing between images",
+                   "The reserved gap between neighboring images.",
+                   minimum=ARRANGEMENT_MIN_PX, maximum=ARRANGEMENT_MAX_PX, unit="px")
         body.AddSpacer(dip(self, 20))
-        self.field(panel, body, "margin", "Outer margin", "The reserved space around the arrangement.", unit="px")
-        self.help(panel, body, "0–1000 px. Takes effect on the next Arrange All. Images are never stretched, cropped or enlarged to fill space.", 11)
+        self.field(panel, body, "margin", "Outer margin",
+                   "The reserved space around the arrangement.",
+                   minimum=ARRANGEMENT_MIN_PX, maximum=ARRANGEMENT_MAX_PX, unit="px")
+        self.help(panel, body, f"{ARRANGEMENT_MIN_PX}–{ARRANGEMENT_MAX_PX} px. "
+                  "Applies on the next Arrange All. At zero, images can touch each other "
+                  "and the canvas edges.", 11)
 
     def advanced(self):
         panel, body = self.group(3, "Image loading")
@@ -344,9 +374,7 @@ class SettingsDialog(wx.Dialog):
              self.advanced, self.licensing][index]()
             self.built_pages.add(index)
         self.book.SetSelection(index)
-        self.note.SetLabel(
-            "Licensing information is read-only." if index == 4
-            else "Changes take effect when you save.")
+        self.update_note()
         for i, button in enumerate(self.nav):
             # Keep identical text/insets in both states. A prefix glyph shifts
             # text unpredictably with native font metrics.
@@ -407,17 +435,45 @@ class SettingsDialog(wx.Dialog):
             if key in CHOICE_VALUES:
                 index = control.GetSelection()
                 values[key] = CHOICE_VALUES[key][index] if index >= 0 else None
-            elif isinstance(control, wx.SpinCtrl):
+            elif isinstance(control, (wx.SpinCtrl, wx.SpinCtrlDouble)):
                 # GetValue can clamp uncommitted editor text. Validate the text
                 # itself so invalid drafts cannot be silently accepted.
                 text = control.GetTextValue().strip()
                 try:
-                    values[key] = int(text)
+                    if isinstance(control, wx.SpinCtrlDouble):
+                        values[key] = float(text.replace(",", "."))
+                    else:
+                        values[key] = int(text)
                 except ValueError:
                     values[key] = text
             else:
                 values[key] = control.GetValue()
         return values
+
+    def update_note(self):
+        self.note.UnsetToolTip()
+        if self.reset_pending:
+            self.note.SetLabel("Defaults loaded. Save to apply.")
+        elif self.book.GetSelection() == 4:
+            self.note.SetLabel("Licensing information is read-only.")
+        else:
+            self.note.SetLabel("Changes take effect when you save.")
+
+    def on_reset(self, event):
+        self.draft = self.settings_manager.get_default_dialog_draft()
+        for key, control in self.controls.items():
+            value = self.draft[key]
+            if key in CHOICE_VALUES:
+                control.SetSelection(CHOICE_VALUES[key].index(value))
+            elif isinstance(control, wx.TextCtrl):
+                control.ChangeValue(value)
+            else:
+                control.SetValue(value)
+        self.controls["warning_seconds"].Enable(self.draft["hide_warnings"])
+        self.sync_picker()
+        self.position_changed()
+        self.reset_pending = True
+        self.update_note()
 
     def on_ok(self, event):
         try:

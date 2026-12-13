@@ -18,7 +18,7 @@ def _valid_layout_inputs(canvas_size, spacing, outer_margin):
     )
 
 
-def arrange_no_resize(image_objects, canvas_size, spacing=10, outer_margin=10):
+def arrange_no_resize(image_objects, canvas_size, spacing, outer_margin):
     """Flow images without resizing, or leave every transform unchanged."""
     if not _valid_layout_inputs(canvas_size, spacing, outer_margin):
         return False
@@ -73,7 +73,7 @@ def _integer_cells(origin, usable_length, count, spacing):
     return starts, sizes
 
 
-def arrange_with_resize(image_objects, canvas_size, spacing=10, outer_margin=10):
+def arrange_with_resize(image_objects, canvas_size, spacing, outer_margin):
     """Fit whole images into the existing grid strategy without enlargement.
 
     Margins and inter-cell gaps are reserved before cell sizes are calculated.

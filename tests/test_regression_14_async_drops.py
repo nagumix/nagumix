@@ -18,6 +18,9 @@ from src.main_frame import MainFrame
 
 
 class SettingsStub:
+    def get_sort_method(self):
+        return "name_asc"
+
     def __init__(self, preload_count="0"):
         self.preload_count = preload_count
 

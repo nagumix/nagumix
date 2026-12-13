@@ -129,6 +129,9 @@ class TestRevealMenuDispatch(unittest.TestCase):
 
     def setUp(self):
         class Settings:
+            def get_sort_method(self):
+                return "natural_asc"
+
             def get_setting(self, section, key, fallback=None):
                 return fallback
 

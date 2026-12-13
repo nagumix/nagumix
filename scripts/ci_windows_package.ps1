@@ -17,7 +17,7 @@ try {
     if (-not (Test-Path -LiteralPath "$env:SystemRoot/System32/MSVCP140.dll")) {
         throw 'Install the Microsoft Visual C++ v14 x64 runtime on the runner before packaging.'
     }
-    if ($env:UV_VERSION -ne '0.12.6') { throw 'Unexpected uv version pin.' }
+    if ($env:UV_VERSION -ne '0.13.15') { throw 'Unexpected uv version pin.' }
     if ($env:NAGUMIX_WINDOWS_INSTALLER -eq '1' -and (
         $env:NAGUMIX_WIX_EULA_ACCEPTED -ne '1' -or $env:NAGUMIX_VC_ACQUISITION_APPROVED -ne '1')) {
         throw 'Installer requires explicit WiX terms acceptance and Microsoft acquisition approval before building.'
@@ -32,20 +32,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'uv installation failed.' }
     $uv = Join-Path $tools 'uv.exe'
     $uvVersion = & $uv --version
-    if ($LASTEXITCODE -ne 0 -or $uvVersion -notmatch '^uv 0\.12\.6(\s|$)') { throw 'uv pin mismatch.' }
+    if ($LASTEXITCODE -ne 0 -or $uvVersion -notmatch "^uv $([regex]::Escape($env:UV_VERSION))(\s|$)") { throw 'uv pin mismatch.' }
     $env:UV_CACHE_DIR = Join-Path $tools '../downloads'
     $env:UV_PYTHON_INSTALL_DIR = Join-Path $tools '../python'
     $env:UV_PYTHON_BIN_DIR = Join-Path $tools '../bin'
-    $env:UV_PYTHON_INSTALL_REGISTRY = '0'
-    $env:UV_PYTHON_DOWNLOADS = 'automatic'
-    $env:UV_PYTHON_PREFERENCE = 'only-managed'
     $env:UV_NO_BUILD = '1'
     $env:UV_NO_CONFIG = '1'
     $env:NAGUMIX_CI_COMMIT = $env:CI_COMMIT_SHA
-    & $uv python install 'cpython-3.12.10-windows-x86_64-none'
-    if ($LASTEXITCODE -ne 0) { throw 'Pinned managed Python installation failed.' }
-    $python = & $uv python find 'cpython-3.12.10-windows-x86_64-none'
-    if ($LASTEXITCODE -ne 0) { throw 'Pinned Python lookup failed.' }
+    . ./scripts/windows_python.ps1
+    $python = Install-NaguMixCiPython $uv
     & $python -c "import os; from scripts.prepare_release_inputs import require_committed_source; require_committed_source(os.environ['CI_COMMIT_SHA'])"
     if ($LASTEXITCODE -ne 0) { throw 'CI source eligibility failed.' }
     # This record is private CI evidence, never copied into the distributable zip.
@@ -63,11 +58,13 @@ try {
         powershell = $PSVersionTable.PSVersion.ToString()
         uv = $uvVersion
         uv_sha256 = (Get-FileHash -LiteralPath $uv -Algorithm SHA256).Hash
+        python = Get-NaguMixPythonRequest
+        python_sha256 = (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash
         retained_days = 30
         acceptance = 'pending; build success alone is not acceptance'
     }
     $privateProof | ConvertTo-Json | Set-Content -LiteralPath 'dist/ci/CI-PROVENANCE.json' -Encoding UTF8
-    & ./scripts/build_windows.ps1 -CI -UvExecutable $uv -PythonVersion '3.12.10'
+    & ./scripts/build_windows.ps1 -CI -UvExecutable $uv
     if ($env:NAGUMIX_WINDOWS_INSTALLER -eq '1') {
         $candidateParent = Join-Path 'dist/ci' ("job-{0}/candidate" -f $env:CI_JOB_ID)
         $candidates = @(Get-ChildItem -LiteralPath $candidateParent -Directory)

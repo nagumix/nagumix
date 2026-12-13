@@ -15,6 +15,9 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = Path(os.environ.get("NAGUMIX_BUILD_DATA", ROOT / "build" / "windows")) / "BUILD-METADATA.json"
 INPUTS = (
+    ".python-version",
+    "scripts/windows_python.ps1",
+    "scripts/check_python.py",
     "pyproject.toml",
     "uv.lock",
     "packaging/nagumix-windows.spec",
@@ -32,6 +35,8 @@ INPUTS = (
     "packaging/installer/SetupTheme.xml",
     "assets/branding/masters/nagumix-logo-light-original.png",
     "assets/legal/third-party/WiX-7.0.0-LICENSE.txt",
+    "assets/legal/third-party/libffi-3.8.3-LICENSE.txt",
+    "assets/legal/third-party/CPython-3.12.16-NOTICES.txt",
     "assets/legal/THIRD-PARTY-NOTICES.txt",
 )
 

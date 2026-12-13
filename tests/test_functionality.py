@@ -30,7 +30,7 @@ class TestArrangement(unittest.TestCase):
         """Test that arrange_no_resize positions objects without changing size."""
         original_sizes = [(obj.width, obj.height) for obj in self.objects]
 
-        self.assertTrue(arrange_no_resize(self.objects, (300, 200)))
+        self.assertTrue(arrange_no_resize(self.objects, (300, 200), 0, 0))
 
         # Check that sizes haven't changed
         for i, obj in enumerate(self.objects):
@@ -45,7 +45,7 @@ class TestArrangement(unittest.TestCase):
         """Test that arrange_with_resize changes object dimensions."""
         original_sizes = [(obj.width, obj.height) for obj in self.objects]
 
-        arrange_with_resize(self.objects, self.canvas_size)
+        arrange_with_resize(self.objects, self.canvas_size, 0, 0)
 
         # At least some objects should have different sizes
         new_sizes = [(obj.width, obj.height) for obj in self.objects]
@@ -61,8 +61,8 @@ class TestArrangement(unittest.TestCase):
         empty_objects = []
 
         # Should not raise exceptions
-        arrange_no_resize(empty_objects, self.canvas_size)
-        arrange_with_resize(empty_objects, self.canvas_size)
+        arrange_no_resize(empty_objects, self.canvas_size, 0, 0)
+        arrange_with_resize(empty_objects, self.canvas_size, 0, 0)
 
         self.assertEqual(len(empty_objects), 0)
 

@@ -28,6 +28,20 @@ class OwnedSettings(unittest.TestCase):
 
 
 class TestPersistence(OwnedSettings):
+    def test_default_draft_matches_fresh_settings(self):
+        with mock.patch("src.settings_manager.settings_path", side_effect=AssertionError):
+            defaults = SettingsManager.get_default_dialog_draft()
+        self.assertEqual(defaults, self.manager.get_dialog_draft())
+        self.assertEqual(defaults["preload"], 1)
+        self.assertEqual(defaults["background"], "#303030")
+        self.assertEqual((defaults["spacing"], defaults["margin"]), (0, 0))
+        self.assertEqual(defaults["success_seconds"], 2.5)
+        self.assertFalse(defaults["hide_warnings"])
+        self.assertEqual(defaults["warning_seconds"], 10)
+        self.assertTrue(defaults["invert_horizontal_scroll_zoom"])
+        defaults["preload"] = 5
+        self.assertEqual(SettingsManager.get_default_dialog_draft()["preload"], 1)
+
     def test_legacy_navigation_without_inversion_defaults_on_and_preserves_saved_off(self):
         Path(self.manager.default_file_name).write_text(
             "[Navigation]\nenable_wheel_navigation = false\n[Canvas]\nbackground_color = #123456\n",
@@ -50,10 +64,19 @@ class TestPersistence(OwnedSettings):
         with self.assertRaises(ValueError):
             self.manager.set_appearance_mode("sepia")
 
+    def test_invalid_notification_settings_fall_back_independently(self):
+        for bad in ("NaN", "inf", "0", "-1", "0.49", "60.1", "1.25", "bad%"):
+            with self.subTest(value=bad):
+                Path("nagumix_settings.ini").write_text(
+                    f"[UI]\nsuccess_seconds={bad}\nwarning_seconds=4.3\nhide_warnings=maybe\n")
+                self.assertEqual(SettingsManager().get_notification_settings(), dict(
+                    success_seconds=2.5, warning_seconds=4.3, hide_warnings=False))
+
     def test_all_values_round_trip_and_unknown_ini_survives(self):
         self.manager.set_setting("Navigation", "preload_cache_mb", "731")
         self.manager.set_setting("External", "custom", "retained")
         draft = dict(background="#123456", mode="dark", timeout=9876,
+                     success_seconds=0.5, warning_seconds=60, hide_warnings=True,
                      position="bottom_right", wheel=False, sort="size_desc",
                      preload=5, spacing=0, margin=999,
                      include_file_identification=False, invert_horizontal_scroll_zoom=True)
@@ -66,6 +89,7 @@ class TestPersistence(OwnedSettings):
     def test_complete_validation_does_not_mutate_earlier_valid_fields(self):
         original = self.manager.get_dialog_draft()
         invalid = dict(timeout=99, preload=6, spacing=-1, margin=1001,
+                       success_seconds=float("nan"), warning_seconds=0, hide_warnings=1,
                        mode="nope", sort="nope", position="nope", wheel=1,
                        include_file_identification=1, invert_horizontal_scroll_zoom=1)
         for key, value in invalid.items():
@@ -92,6 +116,7 @@ class TestPersistence(OwnedSettings):
 class TestApplicationBoundary(OwnedSettings):
     def frame(self):
         canvas = SimpleNamespace(on_settings_changed=mock.Mock(), Refresh=mock.Mock(),
+                                 on_cycling_order_changed=mock.Mock(),
                                  _reset_zoom_wheel_remainder=mock.Mock(),
                                  canvas_bg="#FFFFFF")
         return SimpleNamespace(settings_manager=self.manager, canvas_panel=canvas)
@@ -112,14 +137,15 @@ class TestApplicationBoundary(OwnedSettings):
         self.assertEqual(frame.canvas_panel.canvas_bg, "#ABCDEF")
         self.assertEqual(frame.canvas_panel.Refresh.call_count, 3)
 
-    def test_sort_preload_and_budget_changes_keep_existing_invalidation(self):
+    def test_sort_only_retires_cycling_work_but_preload_and_budget_clear_all(self):
         frame = self.frame()
         for key, value in (("sort_method", "date_desc"), ("preload_count", "4"),
                            ("preload_cache_mb", "12")):
             before = self.manager.application_snapshot()
             self.manager.set_setting("Navigation", key, value)
             MainFrame._apply_accepted_settings(frame, before)
-        self.assertEqual(frame.canvas_panel.on_settings_changed.call_count, 3)
+        frame.canvas_panel.on_cycling_order_changed.assert_called_once_with()
+        self.assertEqual(frame.canvas_panel.on_settings_changed.call_count, 2)
 
     def test_inversion_save_discards_fractions_without_retiring_navigation(self):
         from tests.test_regression_11_ctrl_wheel import CanvasHarness, Event, image
@@ -256,6 +282,78 @@ class TestNativeDialog(OwnedSettings):
         self.addCleanup(lambda: dialog.Destroy() if dialog else None)
         return dialog
 
+    def test_reset_all_pages_then_cancel_or_save_with_retry(self):
+        defaults = self.manager.get_default_dialog_draft()
+        original = dict(background="#123456", mode="light", timeout=2000,
+                        success_seconds=4.3, warning_seconds=12.5, hide_warnings=True,
+                        position="bottom_right", wheel=False, sort="size_desc",
+                        preload=4, spacing=30, margin=40,
+                        include_file_identification=False, invert_horizontal_scroll_zoom=False)
+        self.manager.set_setting("Navigation", "preload_cache_mb", 731)
+        self.manager.set_setting("External", "custom", "retained")
+        self.manager.save_dialog_draft(original)
+        path = Path(self.manager.loaded_path)
+        previous_bytes = path.read_bytes()
+        before = self.manager.application_snapshot()
+
+        dialog = self.dialog()
+        dialog.select_page(1)
+        dialog.overlay_timeout_spin.SetValue("invalid")
+        dialog.bg_color_text.ChangeValue("invalid")
+        reset = wx.CommandEvent(wx.EVT_BUTTON.typeId, dialog.reset_button.GetId())
+        self.assertTrue(dialog.reset_button.ProcessWindowEvent(reset))
+        self.assertEqual(dialog.book.GetSelection(), 1)
+        self.assertEqual(dialog.built_pages, {0, 1})
+        self.assertFalse(dialog.controls["warning_seconds"].IsEnabled())
+        self.assertEqual(dialog.snapshot(), defaults)
+        self.assertEqual(dialog.color_picker.GetColour(), wx.Colour(defaults["background"]))
+        self.assertEqual(dialog.preview.position, dialog.object_info_choice.GetSelection())
+        dialog.select_page(2)
+        dialog.select_page(3)
+        self.assertEqual(dialog.snapshot(), defaults)
+        dialog.on_reset(None)
+        with mock.patch.object(dialog, "IsModal", return_value=True), \
+                mock.patch.object(dialog, "EndModal") as finish:
+            dialog.on_cancel()
+        finish.assert_called_once_with(wx.ID_CANCEL)
+        self.assertEqual(self.manager.application_snapshot(), before)
+        self.assertEqual(path.read_bytes(), previous_bytes)
+
+        dialog = self.dialog()
+        dialog.on_reset(None)
+        dialog.bg_color_text.SetValue("#345678")
+        expected = {**defaults, "background": "#345678"}
+        with mock.patch("src.settings_manager.os.replace", side_effect=OSError("denied")), \
+                mock.patch("src.settings_dialog.wx.MessageBox") as error, \
+                mock.patch.object(dialog, "EndModal") as finish:
+            dialog.on_ok(None)
+        error.assert_called_once()
+        finish.assert_not_called()
+        self.assertEqual(dialog.snapshot(), expected)
+        self.assertEqual(self.manager.application_snapshot(), before)
+        self.assertEqual(path.read_bytes(), previous_bytes)
+
+        canvas = SimpleNamespace(canvas_bg=original["background"], Refresh=mock.Mock(),
+                                 on_settings_changed=mock.Mock(),
+                                 _reset_zoom_wheel_remainder=mock.Mock())
+        frame = SimpleNamespace(settings_manager=self.manager, canvas_panel=canvas)
+        def accept():
+            with mock.patch.object(dialog, "EndModal") as finish:
+                dialog.on_ok(None)
+            return finish.call_args.args[0]
+
+        with mock.patch("src.main_frame.SettingsDialog", return_value=dialog), \
+                mock.patch.object(dialog, "ShowModal", side_effect=accept):
+            MainFrame.on_open_settings(frame, None)
+        self.assertEqual(canvas.canvas_bg, expected["background"])
+        canvas.on_settings_changed.assert_called_once()
+        canvas._reset_zoom_wheel_remainder.assert_called_once()
+        canvas.Refresh.assert_called_once()
+        loaded = SettingsManager()
+        self.assertEqual(loaded.get_dialog_draft(), expected)
+        self.assertEqual(loaded.get_preload_cache_mb(), 731)
+        self.assertEqual(loaded.get_setting("External", "custom"), "retained")
+
     def test_unvisited_pages_and_drafts_across_categories(self):
         self.manager.set_sort_method("size_desc")
         self.manager.set_arrangement_settings(33, 44)
@@ -320,6 +418,7 @@ class TestNativeDialog(OwnedSettings):
         for index in range(4):
             dialog.select_page(index)
         expected = dict(background="#abcdef", timeout=777, mode="dark", position="bottom_left",
+                        success_seconds=2.2, warning_seconds=8.1, hide_warnings=True,
                         wheel=False, sort="date_desc", preload=4, spacing=0, margin=1000,
                         include_file_identification=True, invert_horizontal_scroll_zoom=True)
         for key, value in expected.items():

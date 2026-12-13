@@ -20,10 +20,9 @@ try {
     if ($env:NAGUMIX_GUI_TESTS -ne '1') {
         throw 'NAGUMIX_GUI_TESTS must be 1 so visible tests are not silently skipped.'
     }
-    if (-not $env:UV_VERSION) { throw 'UV_VERSION must be configured by CI.' }
+    if ($env:UV_VERSION -ne '0.13.15') { throw 'Unexpected uv version pin.' }
 
     # The standalone installer needs neither Python nor the Windows py launcher.
-    if ($env:UV_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid UV_VERSION.' }
     $ciToolDirectory = Join-Path (Get-Location) '.ci-tools-windows'
     New-Item -ItemType Directory -Force -Path $ciToolDirectory | Out-Null
     $env:UV_UNMANAGED_INSTALL = $ciToolDirectory
@@ -48,9 +47,13 @@ try {
         throw 'Installed uv does not match the pinned CI version.'
     }
     Write-Host $ciUvVersion
-    # sync downloads managed Python 3.12 when absent, then installs locked wheels.
-    & $ciUvPath sync --locked --no-dev --no-install-project --python 3.12
+    . ./scripts/windows_python.ps1
+    $env:UV_NO_CONFIG = '1'
+    Install-NaguMixCiPython $ciUvPath | Out-Host
+    & $ciUvPath sync --managed-python --no-build --locked --no-dev --no-install-project --python (Get-NaguMixPythonRequest)
     if ($LASTEXITCODE -ne 0) { throw 'Locked Windows dependency installation failed.' }
+    & ./.venv-ci-windows/Scripts/python.exe ./scripts/check_python.py
+    if ($LASTEXITCODE -ne 0) { throw 'Windows test Python mismatch.' }
     & ./.venv-ci-windows/Scripts/python.exe -c "import platform, sys, wx; from PIL import Image; print(platform.platform(), sys.version, wx.version(), 'Pillow', Image.__version__); assert sys.platform == 'win32'; assert wx.App.IsDisplayAvailable(), 'No wx display available'"
     if ($LASTEXITCODE -ne 0) { throw 'Windows/wx display preflight failed.' }
 

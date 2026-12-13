@@ -19,6 +19,9 @@ LEGACY_STATE = os.path.join(
 
 
 class SettingsStub:
+    def get_sort_method(self):
+        return "natural_asc"
+
     def get_setting(self, section, key, fallback=None):
         return fallback
 

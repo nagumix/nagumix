@@ -12,16 +12,25 @@ represent a packaged release, and no download or hosted project URL is claimed.
 
 Requirements:
 
-- Python 3.12
-- [uv](https://docs.astral.sh/uv/)
+- [uv](https://docs.astral.sh/uv/) 0.13.15 with managed CPython from
+  [`.python-version`](.python-version)
 - the native runtime prerequisites required by wxPython on the host platform
 
-Install the locked dependencies and start the application:
+From the repository root, install the locked dependencies and start the
+application. Use these steps again after a Python patch update. The explicit
+request lets uv replace a stale project `.venv` without changing system Python.
+Deactivate any existing environment first. On Windows PowerShell:
 
-```console
-uv sync --locked
-uv run python main.py
+```powershell
+uv sync --locked --managed-python --python (Get-Content .python-version -Raw).Trim()
+uv run --no-sync python scripts/check_python.py
+uv run --no-sync python main.py
 ```
+
+On Linux x86_64 use `uv sync --locked --managed-python --python "$(cat .python-version)"`
+and the same two run commands. The runtime check targets Windows x64 and
+Linux x86_64. If the requested patch is unavailable, check the uv version
+and its managed Python catalogue before proceeding.
 
 The application normally opens fullscreen. Debugger-attached runs use a
 windowed frame.
@@ -31,14 +40,14 @@ windowed frame.
 Run the complete discovered suite:
 
 ```console
-uv run python run_tests.py -v
+uv run --locked python run_tests.py -v
 ```
 
 Visible native GUI cases are opt-in:
 
 ```powershell
 $env:NAGUMIX_GUI_TESTS = "1"
-uv run python run_tests.py -v
+uv run --locked python run_tests.py -v
 ```
 
 The GitHub workflow runs the Linux suite with the locked dependency set under

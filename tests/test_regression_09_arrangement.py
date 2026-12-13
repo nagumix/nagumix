@@ -55,7 +55,7 @@ class TestArrangementSettings(WorkingDirectoryTest):
 
     def test_defaults_independent_zero_and_persistence(self):
         manager = SettingsManager()
-        self.assertEqual(manager.get_arrangement_settings(), ARRANGEMENT_DEFAULTS)
+        self.assertEqual(manager.get_arrangement_settings(), {"spacing": 0, "outer_margin": 0})
         manager.set_arrangement_settings(0, 37)
         manager.save()
         self.assertEqual(
@@ -71,7 +71,10 @@ class TestArrangementSettings(WorkingDirectoryTest):
     def test_missing_partial_and_invalid_stored_values_use_defaults(self):
         cases = [
             ("[Canvas]\nbackground_color=#fff\n", ARRANGEMENT_DEFAULTS),
-            ("[Arrangement]\nspacing=0\n", {"spacing": 0, "outer_margin": 10}),
+            ("[Arrangement]\nspacing=0\n", {"spacing": 0, "outer_margin": 0}),
+            ("[Arrangement]\nspacing=10\n", {"spacing": 10, "outer_margin": 0}),
+            ("[Arrangement]\nspacing=bad%\nouter_margin=10\n", {"spacing": 0, "outer_margin": 10}),
+            ("[Arrangement]\nspacing=10\nouter_margin=10\n", {"spacing": 10, "outer_margin": 10}),
             ("[Arrangement]\nspacing=nope\nouter_margin=-1\n", ARRANGEMENT_DEFAULTS),
             (f"[Arrangement]\nspacing={ARRANGEMENT_MAX_PX + 1}\n"
              "outer_margin=12.5\n", ARRANGEMENT_DEFAULTS),
@@ -214,8 +217,7 @@ class TestArrangementController(unittest.TestCase):
 
     def test_controller_passes_client_size_settings_and_refreshes_on_success(self):
         for handler_name, function_path in (
-                ("on_arrange_no_resize", "src.main_frame.arrange_no_resize"),
-                ("on_arrange_with_resize", "src.main_frame.arrange_with_resize")):
+                ("on_arrange_no_resize", "src.main_frame.arrange_no_resize"),):
             frame = self.frame_stub()
             with self.subTest(handler=handler_name), \
                     mock.patch("src.main_frame.wx.MessageBox", return_value=wx.YES), \
@@ -227,8 +229,7 @@ class TestArrangementController(unittest.TestCase):
 
     def test_controller_reports_failure_without_refresh(self):
         for handler_name, function_path in (
-                ("on_arrange_no_resize", "src.main_frame.arrange_no_resize"),
-                ("on_arrange_with_resize", "src.main_frame.arrange_with_resize")):
+                ("on_arrange_no_resize", "src.main_frame.arrange_no_resize"),):
             frame = self.frame_stub()
             with self.subTest(handler=handler_name), \
                     mock.patch("src.main_frame.wx.MessageBox",

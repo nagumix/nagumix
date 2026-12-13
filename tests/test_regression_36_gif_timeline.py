@@ -7,11 +7,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import wx
+from PIL import Image
 
 from src.animation_controls import (
     FOCUS_NAMES,
     TIMELINE_PREVIEW_DELAY_MS,
     animation_control_presentation,
+    format_gif_time,
     layout_animation_controls,
     timeline_frame_at,
     timeline_thumb_x,
@@ -142,8 +144,88 @@ class TestTimelineGeometryAndPresentation(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(descriptor.requested_index, descriptor.frame_count - 2)
 
+    def test_paused_total_and_committed_time_with_missing_delay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "uneven.gif"
+            frames = [Image.new("RGB", (8, 8), color)
+                      for color in ("red", "green", "blue")]
+            frames[0].save(path, save_all=True, append_images=frames[1:],
+                           duration=[20, 0, 310], loop=4, comment=b"test")
+            for frame in frames:
+                frame.close()
+            obj = animated_object(path)
+            self.addCleanup(obj.dispose_source_pixels)
+            self.assertFalse(obj.animation.playing)
+            self.assertEqual(obj.animation.frame_times_ms, (0, 20, 120, 430))
+            for index, expected in ((2, "0:00.12"), (0, "0:00.00")):
+                descriptor, _ = obj.set_animation_intent(index)
+                pending = animation_control_presentation(descriptor)
+                self.assertNotEqual(pending.time_label, expected + " / 0:00.43")
+                obj.commit_animation_candidate(
+                    load_animation_frame(path, index), index, descriptor.source_identity,
+                    descriptor.request_generation)
+                self.assertEqual(animation_control_presentation(obj.animation).time_label,
+                                 expected + " / 0:00.43")
+            with mock.patch("src.image_pixels._gif_frame_times", return_value=()):
+                fallback = animated_object(path)
+                self.addCleanup(fallback.dispose_source_pixels)
+                self.assertTrue(fallback.is_animated)
+                self.assertEqual(animation_control_presentation(fallback.animation).time_label,
+                                 "--:--.-- / --:--.--")
+            self.assertEqual(format_gif_time(3723450), "1:02:03.45")
+
 
 class TestTimelineInteraction(unittest.TestCase):
+    def test_stop_supersedes_seek_from_first_and_freezes_until_return(self):
+        obj = animated_object()
+        self.addCleanup(obj.dispose_source_pixels)
+        canvas = TimelineHarness([obj])
+        CanvasPanel.show_animation_controls(canvas, obj.object_id)
+        state = canvas._animation_controls
+        requests = canvas.file_navigator.requests
+
+        def deliver(request):
+            path, index, _, context, callback, _ = request
+            result = AnimationDecodeResult(path, index, context, load_animation_frame(path, index))
+            accepted = callback(result)
+            self.assertIsNone(result.pixels)
+            return accepted
+
+        CanvasPanel._seek_animation_frame(canvas, obj.object_id, 2)
+        state.focus_index = FOCUS_NAMES.index("stop")
+        CanvasPanel._handle_animation_control_key(canvas, Event(key=wx.WXK_SPACE))
+        self.assertEqual(obj.animation.requested_index, 0)
+        self.assertFalse(deliver(requests[0]))
+        self.assertEqual(len(requests), 1)
+        CanvasPanel._seek_animation_frame(canvas, obj.object_id, 3)
+        self.assertTrue(deliver(requests[-1]))
+        geometry = (obj.x, obj.y, obj.width, obj.height, obj.zoom_factor, obj.viewport_offset)
+        before = animation_control_presentation(obj.animation)
+        self.assertFalse(before.time_label.startswith("--"))
+        obj.animation.loop_repeats_completed = 2
+        obj.animation.playing = True
+        packet = mock.Mock()
+        obj.animation.playback_buffer.append(packet)
+        for _ in range(2):
+            self.assertTrue(CanvasPanel._activate_animation_control(canvas, "stop"))
+        packet.close.assert_called_once()
+        self.assertFalse(obj.animation.playing)
+        self.assertEqual([request[1] for request in requests], [2, 3, 0])
+        pending = animation_control_presentation(obj.animation)
+        self.assertEqual(pending.pending_label, "Seeking 1")
+        self.assertEqual(pending.time_label, before.time_label)
+        failed = AnimationDecodeResult(obj.source_path, 0, requests[-1][3], error="failure")
+        self.assertFalse(CanvasPanel._on_animation_frame_decoded(canvas, failed))
+        self.assertEqual(obj.animation.displayed_index, 3)
+        self.assertEqual(obj.status_type, "warning")
+        CanvasPanel._activate_animation_control(canvas, "stop")
+        self.assertTrue(deliver(requests[-1]))
+        self.assertEqual(geometry, (obj.x, obj.y, obj.width, obj.height,
+                                    obj.zoom_factor, obj.viewport_offset))
+        self.assertFalse(obj.animation.playing)
+        spec = obj.start_animation_playback(1.0)
+        self.assertEqual((spec["displayed_index"], spec["repeats_completed"]), (0, 0))
+
     def test_click_selects_pauses_and_seeks_immediately_without_peer_changes(self):
         bottom = positioned_object("bottom")
         top = positioned_object("top")
@@ -276,6 +358,7 @@ class TestTimelineInteraction(unittest.TestCase):
         CanvasPanel.show_animation_controls(canvas, obj.object_id)
         CanvasPanel._seek_animation_frame(
             canvas, obj.object_id, 2, prepare=True, submit=False)
+        CanvasPanel._activate_animation_control(canvas, "pin")
         committed_pixels = obj._original_image
         committed_revision = obj._source_revision
 
@@ -394,6 +477,7 @@ class TestTimelineScheduler(unittest.TestCase):
         canvas = TimelineHarness([obj])
         canvas.file_navigator = navigator
         CanvasPanel.show_animation_controls(canvas, obj.object_id)
+        CanvasPanel._activate_animation_control(canvas, "pin")
         layout = CanvasPanel._animation_control_layout(canvas)
 
         self.assertTrue(CanvasPanel._begin_timeline_drag(
@@ -403,6 +487,7 @@ class TestTimelineScheduler(unittest.TestCase):
         callback, result = dispatched.pop()
         self.assertTrue(result.source_refreshed)
         self.assertTrue(callback(result))
+        self.assertFalse(canvas._animation_controls.pinned)
         self.assertEqual(obj.animation.displayed_index,
                          obj.animation.frame_count - 1)
         self.assertEqual(obj.animation.source_identity,

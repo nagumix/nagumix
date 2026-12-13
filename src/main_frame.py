@@ -1,10 +1,13 @@
 # src/main_frame.py
+import configparser
 import os
 import wx
+from wx.lib.dialogs import ScrolledMessageDialog
 from .canvas_panel import CanvasPanel
 from .settings_dialog import SettingsDialog
+from .settings_manager import SORT_CHOICES
 from .brand_resources import set_window_icon
-from .arrangement import arrange_no_resize, arrange_with_resize
+from .arrangement import arrange_no_resize
 import logging
 from .exporting import resolve_export_path
 from .file_reveal import reveal_source
@@ -21,6 +24,7 @@ class MainFrame(wx.Frame):
     REVEAL_SOURCE_ID = wx.NewIdRef()
     DUPLICATE_ID = wx.NewIdRef()
     SHOW_ANIMATION_CONTROLS_ID = wx.NewIdRef()
+    LAST_NOTIFICATION_ID = wx.NewIdRef()
 
     def __init__(self, parent, title, settings_manager, debug_mode=False):
         # Choose style based on debug mode
@@ -59,6 +63,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_duplicate_object, id=int(self.DUPLICATE_ID))
         self.Bind(wx.EVT_MENU, self.on_show_animation_controls,
                   id=int(self.SHOW_ANIMATION_CONTROLS_ID))
+        self.Bind(wx.EVT_MENU, self.on_last_notification, id=int(self.LAST_NOTIFICATION_ID))
 
         # Also allow the user to exit fullscreen with ESC or F11
         self.Bind(wx.EVT_KEY_DOWN, self.on_key_down)
@@ -78,7 +83,7 @@ class MainFrame(wx.Frame):
         event.Skip()
 
     def on_right_click(self, event):
-        """Show a context menu for the entire canvas if user right-clicked outside any image object."""
+        """Show canvas commands and actions for the object under the click."""
         menu = wx.Menu()
         menu.Append(int(self.ADD_IMAGES_ID), canvas_bindings.add_images_menu_label())
 
@@ -135,8 +140,10 @@ class MainFrame(wx.Frame):
         arrange_item = menu.Append(wx.ID_ANY, "Arrange All (No Resize)")
         self.Bind(wx.EVT_MENU, self.on_arrange_no_resize, arrange_item)
 
-        arrange_resize_item = menu.Append(wx.ID_ANY, "Arrange All (With Resize)")
-        self.Bind(wx.EVT_MENU, self.on_arrange_with_resize, arrange_resize_item)
+        visibility_item = menu.Append(wx.ID_ANY, "Arrange All (Prioritize Visibility)")
+        self.Bind(wx.EVT_MENU, self.on_arrange_visibility, visibility_item)
+        fill_item = menu.Append(wx.ID_ANY, "Arrange All (Prioritize Fill)")
+        self.Bind(wx.EVT_MENU, self.on_arrange_fill, fill_item)
 
         menu.AppendSeparator()
 
@@ -152,14 +159,44 @@ class MainFrame(wx.Frame):
 
         menu.AppendSeparator()
 
+        cycling_order = wx.Menu()
+        active = self.settings_manager.get_sort_method()
+        for value, label in SORT_CHOICES:
+            item = cycling_order.AppendCheckItem(wx.ID_ANY, label)
+            item.Check(value == active)
+            cycling_order.Bind(wx.EVT_MENU,
+                               lambda event, value=value: self._choose_cycling_order(value),
+                               item)
+        menu.AppendSubMenu(cycling_order, "Cycling order")
+
+        notification = menu.Append(int(self.LAST_NOTIFICATION_ID), "Last notification…")
+        notification.Enable(bool(self.canvas_panel.last_notification_text()))
+
         settings_item = menu.Append(wx.ID_ANY, "Settings...")
         self.Bind(wx.EVT_MENU, self.on_open_settings, settings_item)
 
         quit_item = menu.Append(wx.ID_ANY, "Quit")
         self.Bind(wx.EVT_MENU, self.on_quit, quit_item)
 
-        self.PopupMenu(menu)
-        menu.Destroy()
+        try:
+            self.PopupMenu(menu)
+        finally:
+            menu.Destroy()
+
+    def _choose_cycling_order(self, value):
+        # The Settings dialog owns a draft while its modal parent is disabled.
+        if self._shutdown_started or not self.IsEnabled():
+            return
+        before = self.settings_manager.application_snapshot()
+        if value == before["sort"]:
+            return
+        try:
+            self.settings_manager.save_sort_method(value)
+        except (OSError, ValueError, configparser.Error) as exc:
+            wx.MessageBox(str(exc), "Settings could not be saved",
+                          wx.OK | wx.ICON_ERROR, self)
+            return
+        self._apply_accepted_settings(before)
 
     def on_add_images(self, event):
         """Use the drop pipeline for a native multi-file chooser."""
@@ -317,28 +354,28 @@ class MainFrame(wx.Frame):
             else:
                 wx.MessageBox(
                     "The images do not fit without resizing. Try Arrange All "
-                    "(With Resize), reduce spacing or margin, or enlarge the canvas.",
+                    "(Prioritize Visibility), reduce spacing or margin, or enlarge the canvas.",
                     "Arrangement unavailable", wx.OK | wx.ICON_WARNING, self,
                 )
 
-    def on_arrange_with_resize(self, event):
-        if wx.MessageBox("Arrange all images WITH resizing?\nThis will move and resize them to fit.",
-                         "Confirm Arrangement", wx.YES_NO | wx.ICON_QUESTION) == wx.YES:
-            prepare_edit = getattr(self.canvas_panel, "prepare_canvas_edit", None)
-            if prepare_edit is not None:
-                prepare_edit("images arranged")
-            arrangement = self.settings_manager.get_arrangement_settings()
-            if not arrange_with_resize(
-                    self.canvas_panel.image_objects,
-                    self.canvas_panel.get_client_dimensions(),
-                    arrangement["spacing"], arrangement["outer_margin"]):
-                wx.MessageBox(
-                    "Could not arrange the images. Check that all source files "
-                    "are readable and the canvas has room for the grid.",
-                    "Arrangement unavailable", wx.OK | wx.ICON_WARNING, self,
-                )
-            else:
-                self.canvas_panel.Refresh()
+    def on_arrange_visibility(self, event):
+        return MainFrame._confirm_optimized_arrangement(self, "visibility")
+
+    def on_arrange_fill(self, event):
+        return MainFrame._confirm_optimized_arrangement(self, "fill")
+
+    def _confirm_optimized_arrangement(self, mode):
+        if wx.MessageBox(
+                "Arrange all images? Existing crops will be preserved.\n"
+                "Positions and sizes can change.", "Confirm Arrangement",
+                wx.YES_NO | wx.ICON_QUESTION) != wx.YES:
+            return False
+        try:
+            return self.canvas_panel.begin_arrangement(mode)
+        except (ValueError, RuntimeError) as exc:
+            wx.MessageBox(str(exc), "Arrangement unavailable",
+                          wx.OK | wx.ICON_WARNING, self)
+            return False
 
     def on_export_canvas(self, event):
         """Export the current canvas as an image file."""
@@ -417,6 +454,15 @@ class MainFrame(wx.Frame):
                 f"Canvas state {action} failed", wx.OK | wx.ICON_ERROR, self,
             )
 
+    def on_last_notification(self, event):
+        text = self.canvas_panel.last_notification_text()
+        if text:
+            with ScrolledMessageDialog(
+                    self, text, "Latest warnings and errors", size=self.FromDIP((540, 320)),
+                    style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER) as dialog:
+                dialog.CentreOnParent()
+                dialog.ShowModal()
+
     def on_open_settings(self, event):
         before = self.settings_manager.application_snapshot()
         dlg = SettingsDialog(self, self.settings_manager)
@@ -429,13 +475,15 @@ class MainFrame(wx.Frame):
             MainFrame._apply_accepted_settings(self, before)
 
     def _apply_accepted_settings(self, before):
+        CanvasPanel.cancel_arrangement(self.canvas_panel)
         after = self.settings_manager.application_snapshot()
         if before["invert_horizontal_scroll_zoom"] != after["invert_horizontal_scroll_zoom"]:
             self.canvas_panel._reset_zoom_wheel_remainder()
-        # Only changes affecting navigator ownership enter the existing broad
-        # invalidation path. Wheel enablement is read at each wheel event.
-        if any(before[key] != after[key] for key in ("sort", "preload", "cache_mb")):
+        # A different order invalidates directory work, not scene or pixel work.
+        if any(before[key] != after[key] for key in ("preload", "cache_mb")):
             self.canvas_panel.on_settings_changed()
+        elif before["sort"] != after["sort"]:
+            self.canvas_panel.on_cycling_order_changed()
         if before["background"] != after["background"]:
             self.canvas_panel.canvas_bg = after["background"]
         if any(before[key] != after[key] for key in ("background", "position", "timeout")):

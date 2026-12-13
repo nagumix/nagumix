@@ -32,6 +32,7 @@ from .settings_manager import (
     PRELOAD_CACHE_DEFAULT_MB,
     PRELOAD_CACHE_MAX_MB,
     PRELOAD_CACHE_MIN_MB,
+    PRELOAD_COUNT_DEFAULT,
     SORT_METHOD_DEFAULT,
     SORT_METHODS,
 )
@@ -411,6 +412,7 @@ class FileNavigator:
         self._lock = threading.RLock()
         self._condition = threading.Condition(self._lock)
         self._generation = 0
+        self._discovery_generation = 0
         self._shutdown = False
         self._next_job_id = 1
         self._active_discovery = None
@@ -424,6 +426,7 @@ class FileNavigator:
         self._scene_jobs = {}  # scene document/entry identity -> owned job
         self._export_jobs = {}  # at most one canvas export request
         self._save_jobs = {}  # at most one current canvas-save request
+        self._arrangement_jobs = {}  # one current bounded numeric request
         self._duplication_jobs = {}  # source object identity -> one copy job
         self._animation_jobs = {}  # object identity -> latest GIF frame job
         self._deferred_animation_requests = {}  # object identity -> latest target
@@ -605,7 +608,7 @@ class FileNavigator:
 
         directory_key = path_comparison_key(directory)
         with self._lock:
-            lookup_generation = self._generation
+            lookup_generation = self._discovery_generation
             cached = self._file_cache.get(directory_key)
         if cached is not None:
             return DirectoryDiscovery(snapshot=cached)
@@ -621,7 +624,7 @@ class FileNavigator:
             return result
 
         with self._lock:
-            if not self._shutdown and self._generation == lookup_generation:
+            if not self._shutdown and self._discovery_generation == lookup_generation:
                 self._file_cache[directory_key] = result.snapshot
         return result
 
@@ -841,7 +844,7 @@ class FileNavigator:
             return False
 
         preload_count = int(self.settings_manager.get_setting(
-            "Navigation", "preload_count", "2"))
+            "Navigation", "preload_count", PRELOAD_COUNT_DEFAULT))
         if preload_count <= 0:
             return False
 
@@ -872,7 +875,7 @@ class FileNavigator:
             cached = self._file_cache.get(self._directory_key_for(current_path))
             if cached is None:
                 return self._queue_discovery_locked(current_path, preload=True)
-        return self._start_preloading_from_snapshot(cached, current_path)
+            return self._start_preloading_from_snapshot(cached, current_path)
 
     def request_navigation(self, current_path: str, step: int, context,
                            callback: Callable) -> bool:
@@ -893,7 +896,7 @@ class FileNavigator:
                                 callback=None, preload=False):
         directory_key = self._directory_key_for(current_path)
         for job in (self._active_discovery, self._pending_discovery):
-            if (job is not None and job.generation == self._generation
+            if (job is not None and job.generation == self._discovery_generation
                     and job.directory_key == directory_key
                     and (job.callback is None or callback is None
                          or _navigation_context_key(job.context)
@@ -913,7 +916,7 @@ class FileNavigator:
                 return True
 
         job = _DiscoveryJob(
-            self._next_job_id, current_path, directory_key, self._generation,
+            self._next_job_id, current_path, directory_key, self._discovery_generation,
             steps=steps, context=context, callback=callback, preload=preload)
         self._next_job_id += 1
         if self._active_discovery is None:
@@ -959,11 +962,10 @@ class FileNavigator:
 
     def _finish_discovery(self, job, result):
         dispatch = None
-        preload = None
         with self._condition:
             publish = (
                 not self._shutdown
-                and job.generation == self._generation
+                and job.generation == self._discovery_generation
                 and self._active_discovery is job
             )
             if publish and result.succeeded:
@@ -972,7 +974,7 @@ class FileNavigator:
                 dispatch = (result, job.current_path, job.steps,
                             job.context, job.callback)
             if publish and job.preload and result.succeeded:
-                preload = (result.snapshot, job.current_path)
+                self._start_preloading_from_snapshot(result.snapshot, job.current_path)
 
             job.state = "completed" if publish else "discarded"
             if self._active_discovery is job:
@@ -980,12 +982,10 @@ class FileNavigator:
             pending = self._pending_discovery
             self._pending_discovery = None
             if (pending is not None and not self._shutdown
-                    and pending.generation == self._generation):
+                    and pending.generation == self._discovery_generation):
                 self._start_discovery_locked(pending)
             self._condition.notify_all()
 
-        if preload is not None:
-            self._start_preloading_from_snapshot(*preload)
         if dispatch is not None:
             outcome, current_path, steps, context, callback = dispatch
             if outcome.succeeded:
@@ -1016,7 +1016,7 @@ class FileNavigator:
                 "Navigation", "enable_wheel_navigation", "true").lower() != "true":
             return False
         return int(self.settings_manager.get_setting(
-            "Navigation", "preload_count", "2")) > 0
+            "Navigation", "preload_count", PRELOAD_COUNT_DEFAULT)) > 0
 
     def _start_preloading_from_snapshot(self, snapshot, current_path):
         if not self._preloading_enabled():
@@ -1025,7 +1025,7 @@ class FileNavigator:
         if current_index < 0 or not snapshot.files:
             return False
         preload_count = int(self.settings_manager.get_setting(
-            "Navigation", "preload_count", "2"))
+            "Navigation", "preload_count", PRELOAD_COUNT_DEFAULT))
         max_preload = min(preload_count, 5, len(snapshot.files) // 2)
         neighbors = []
         seen = {path_comparison_key(current_path)}
@@ -1495,6 +1495,62 @@ class FileNavigator:
             self._condition.notify_all()
             return True
 
+    def request_arrangement(self, task, request_key, callback: Callable) -> bool:
+        """Supersede and queue one arrangement in the shared bounded service."""
+        with self._condition:
+            if self._shutdown:
+                return False
+            self._prune_finished_threads_locked()
+            for old_key, old_job in tuple(self._arrangement_jobs.items()):
+                self._arrangement_jobs.pop(old_key, None)
+                old_job.superseded = True
+                if old_job.work_callable is not None:
+                    old_job.work_callable.cancellation.cancel()
+                if old_job.state == "queued":
+                    try:
+                        self._pending_jobs.remove(old_job)
+                    except ValueError:
+                        pass
+                    self._cancel_queued_job_locked(old_job)
+            job = self._new_job_locked(
+                "arrangement", purpose="arrangement", request_key=request_key,
+                callback=callback, register_current=False,
+                work_callable=task)
+            available_start = self._active_decodes < self.MAX_ACTIVE_DECODES
+            if (not available_start
+                    and len(self._pending_jobs) >= self.MAX_PENDING_PRELOADS):
+                if not self._evict_speculative_job_locked():
+                    self._cancel_queued_job_locked(job)
+                    return False
+            insertion = next((index for index, candidate in enumerate(self._pending_jobs)
+                              if candidate.purpose in (
+                                  "scene", "scene_document", "export",
+                                  "duplicate", "preload")),
+                             len(self._pending_jobs))
+            self._pending_jobs.insert(insertion, job)
+            self._arrangement_jobs[request_key] = job
+            self._start_available_jobs_locked()
+            self._condition.notify_all()
+            return job.state != "failed"
+
+    def cancel_arrangement_work(self, request_key) -> bool:
+        """Cancel a queued/running arrangement at its next safe boundary."""
+        with self._condition:
+            job = self._arrangement_jobs.pop(request_key, None)
+            if job is None:
+                return False
+            job.superseded = True
+            if job.work_callable is not None:
+                job.work_callable.cancellation.cancel()
+            if job.state == "queued":
+                try:
+                    self._pending_jobs.remove(job)
+                except ValueError:
+                    pass
+                self._cancel_queued_job_locked(job)
+            self._condition.notify_all()
+            return True
+
     def request_duplication(self, path: str, request_key, context,
                             callback: Callable, task) -> bool:
         """Queue one bounded copy of an already-owned source-pixel lease."""
@@ -1608,6 +1664,8 @@ class FileNavigator:
             self._scene_jobs.pop(job.request_key, None)
         if self._export_jobs.get(job.request_key) is job:
             self._export_jobs.pop(job.request_key, None)
+        if self._arrangement_jobs.get(job.request_key) is job:
+            self._arrangement_jobs.pop(job.request_key, None)
         if self._save_jobs.get(job.request_key) is job:
             self._save_jobs.pop(job.request_key, None)
         if self._duplication_jobs.get(job.request_key) is job:
@@ -1697,7 +1755,7 @@ class FileNavigator:
                 not self._shutdown and job.generation == self._generation)
             if job.purpose in (
                     "foreground", "drop", "scene", "scene_document", "export", "save",
-                    "duplicate", "animation", "playback"):
+                    "duplicate", "animation", "playback", "arrangement"):
                 if job.purpose == "foreground":
                     owner = self._foreground_jobs
                 elif job.purpose == "drop":
@@ -1710,6 +1768,8 @@ class FileNavigator:
                     owner = self._animation_jobs
                 elif job.purpose == "playback":
                     owner = self._playback_jobs
+                elif job.purpose == "arrangement":
+                    owner = self._arrangement_jobs
                 elif job.purpose == "save":
                     owner = self._save_jobs
                 else:
@@ -1766,7 +1826,7 @@ class FileNavigator:
                         close = getattr(image, "close", None)
                         if close is not None:
                             close()
-                    elif job.purpose not in ("scene_document", "save"):
+                    elif job.purpose not in ("scene_document", "save", "arrangement"):
                         self._close_image_locked(image)
                     image = None
                     job.state = "discarded"
@@ -1794,6 +1854,8 @@ class FileNavigator:
                 self._scene_jobs.pop(job.request_key, None)
             if self._export_jobs.get(job.request_key) is job:
                 self._export_jobs.pop(job.request_key, None)
+            if self._arrangement_jobs.get(job.request_key) is job:
+                self._arrangement_jobs.pop(job.request_key, None)
             if self._save_jobs.get(job.request_key) is job:
                 self._save_jobs.pop(job.request_key, None)
             if self._duplication_jobs.get(job.request_key) is job:
@@ -1855,6 +1917,20 @@ class FileNavigator:
                     self._cache_hits += 1
                 self._release_cache_lease_locked(image_id)
 
+    def _invalidate_discovery_locked(self):
+        self._discovery_generation += 1
+        self._file_cache.clear()
+        self._pending_discovery = None
+
+    def invalidate_cycling_order(self):
+        """Retire directory results and queued neighbors without canceling other work."""
+        with self._condition:
+            if self._shutdown:
+                return
+            self._invalidate_discovery_locked()
+            # In-flight decoded pixels are reusable by path, independent of sort.
+            self.request_preloads(())
+
     def clear_cache(self):
         """Invalidate this generation and permit fresh preload requests."""
         with self._condition:
@@ -1865,9 +1941,11 @@ class FileNavigator:
             # is not invalidated by later navigation/settings cache changes.
             for job in self._save_jobs.values():
                 job.generation = self._generation
-            self._file_cache.clear()
-            self._pending_discovery = None
+            self._invalidate_discovery_locked()
             self._dispose_cache_locked()
+            for job in self._arrangement_jobs.values():
+                if job.work_callable is not None:
+                    job.work_callable.cancel()
             for job in self._export_jobs.values():
                 if job.work_callable is not None:
                     job.work_callable.cancellation.cancel()
@@ -1888,6 +1966,7 @@ class FileNavigator:
             self._drop_jobs.clear()
             self._scene_jobs.clear()
             self._export_jobs.clear()
+            self._arrangement_jobs.clear()
             self._duplication_jobs.clear()
             self._animation_jobs.clear()
             self._deferred_animation_requests.clear()
@@ -1912,9 +1991,11 @@ class FileNavigator:
                 return False
             self._shutdown = True
             self._generation += 1
-            self._file_cache.clear()
-            self._pending_discovery = None
+            self._invalidate_discovery_locked()
             self._dispose_cache_locked()
+            for job in self._arrangement_jobs.values():
+                if job.work_callable is not None:
+                    job.work_callable.cancel()
             for job in self._export_jobs.values():
                 if job.work_callable is not None:
                     job.work_callable.cancellation.cancel()
@@ -1938,6 +2019,7 @@ class FileNavigator:
             self._drop_jobs.clear()
             self._scene_jobs.clear()
             self._export_jobs.clear()
+            self._arrangement_jobs.clear()
             self._save_jobs.clear()
             self._duplication_jobs.clear()
             self._animation_jobs.clear()

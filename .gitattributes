@@ -1,3 +1,5 @@
 # Preserve upstream notice text verbatim, including its original whitespace.
 assets/legal/third-party/Pillow-13.0.0-LICENSE.txt -whitespace -text
 assets/legal/third-party/wxPython-4.3.1-LICENSE.txt -whitespace
+assets/legal/third-party/libffi-3.8.3-LICENSE.txt -text
+assets/legal/third-party/CPython-3.12.16-NOTICES.txt -whitespace -text

@@ -8,22 +8,23 @@ FADE_DURATION_MS = 1000
 FADE_TICK_MS = 16
 PANEL_INSET_DIP = 8
 PANEL_GAP_DIP = 6
-PANEL_HEIGHT_DIP = 36
-COMPACT_PANEL_HEIGHT_DIP = 66
+PANEL_HEIGHT_DIP = 40
+COMPACT_PANEL_HEIGHT_DIP = 86
 BUTTON_SIZE_DIP = 28
 BUTTON_GAP_DIP = 3
 PANEL_PADDING_DIP = 5
-POSITION_WIDTH_DIP = 52
-TIMELINE_PREFERRED_WIDTH_DIP = 180
-TIMELINE_MIN_WIDTH_DIP = 96
+TIMELINE_PREFERRED_WIDTH_DIP = 300
+TIMELINE_MIN_WIDTH_DIP = 240
 TIMELINE_PREVIEW_DELAY_MS = 100
 
-CONTROL_NAMES = ("previous", "play_pause", "next", "hide")
-FOCUS_NAMES = ("previous", "play_pause", "next", "timeline", "hide")
+CONTROL_NAMES = ("previous", "play_pause", "stop", "next", "pin", "hide")
+FOCUS_NAMES = (*CONTROL_NAMES[:4], "timeline", *CONTROL_NAMES[4:])
 CONTROL_LABELS = {
     "previous": "Previous frame (,)",
     "play_pause": "Play or pause (Space)",
+    "stop": "Stop and return to the first frame",
     "next": "Next frame (.)",
+    "pin": "Pin animation controls",
     "timeline": "Choose an exact GIF frame",
     "hide": "Hide animation controls",
 }
@@ -83,6 +84,16 @@ class AnimationControlPresentation:
     next_enabled: bool
     displayed_index: int
     requested_index: int
+    time_label: str
+
+
+def format_gif_time(milliseconds):
+    """GIF delays are expressed in hundredths of a second."""
+    minutes, remainder = divmod(milliseconds, 60000)
+    seconds, ms = divmod(remainder, 1000)
+    if minutes >= 60:
+        return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}.{ms // 10:02}"
+    return f"{minutes}:{seconds:02}.{ms // 10:02}"
 
 
 def animation_control_presentation(descriptor):
@@ -90,11 +101,15 @@ def animation_control_presentation(descriptor):
     displayed = int(descriptor.displayed_index)
     requested = int(descriptor.requested_index)
     count = int(descriptor.frame_count)
+    times = getattr(descriptor, "frame_times_ms", ())
+    time_label = "--:--.-- / --:--.--"
+    if len(times) == count + 1:
+        time_label = f"{format_gif_time(times[displayed])} / {format_gif_time(times[-1])}"
     return AnimationControlPresentation(
         f"{displayed + 1} / {count}",
         (f"Seeking {requested + 1}" if requested != displayed else None),
         bool(descriptor.playing), requested > 0, requested < count - 1,
-        displayed, requested)
+        displayed, requested, time_label)
 
 
 def timeline_frame_at(track, pointer_x, frame_count):
@@ -121,7 +136,8 @@ def _scaled(value, scale):
     return max(1, int(round(value * max(0.25, float(scale)))))
 
 
-def layout_animation_controls(object_id, object_rect, canvas_size, scale=1.0):
+def layout_animation_controls(object_id, object_rect, canvas_size, scale=1.0,
+                              *, cancel_rects=()):
     """Return a clamped panel near the visible bottom of an object."""
     canvas_w, canvas_h = (max(0, int(canvas_size[0])),
                           max(0, int(canvas_size[1])))
@@ -136,34 +152,21 @@ def layout_animation_controls(object_id, object_rect, canvas_size, scale=1.0):
 
     inset = min(_scaled(PANEL_INSET_DIP, scale), canvas_w // 2, canvas_h // 2)
     max_panel_width = max(1, canvas_w - 2 * inset)
-    padding = min(_scaled(PANEL_PADDING_DIP, scale),
-                  max(0, (max_panel_width - 4) // 10))
-    gap = min(_scaled(BUTTON_GAP_DIP, scale),
-              max(0, (max_panel_width - 2 * padding - 4) // 3))
+    count = len(CONTROL_NAMES)
+    padding = min(_scaled(PANEL_PADDING_DIP, scale), max_panel_width // 20)
+    gap = min(_scaled(BUTTON_GAP_DIP, scale), max_panel_width // 40)
     preferred_button = _scaled(BUTTON_SIZE_DIP, scale)
-    normal_height = _scaled(PANEL_HEIGHT_DIP, scale)
-    compact_height = _scaled(COMPACT_PANEL_HEIGHT_DIP, scale)
-    timeline_min = _scaled(TIMELINE_MIN_WIDTH_DIP, scale)
-    timeline_preferred = _scaled(TIMELINE_PREFERRED_WIDTH_DIP, scale)
-    preferred_essential = 2 * padding + 4 * preferred_button + 4 * gap
-    use_compact = max_panel_width < preferred_essential + timeline_min
-    requested_height = compact_height if use_compact else normal_height
-    height = min(requested_height, max(1, canvas_h - 2 * inset))
-
+    fixed_width = 2 * padding + count * (preferred_button + gap)
+    use_compact = max_panel_width < fixed_width + _scaled(TIMELINE_MIN_WIDTH_DIP, scale)
+    requested_height = COMPACT_PANEL_HEIGHT_DIP if use_compact else PANEL_HEIGHT_DIP
+    height = min(_scaled(requested_height, scale), max(1, canvas_h - 2 * inset))
     if use_compact:
-        action_available = max(4, max_panel_width - 2 * padding - 3 * gap)
-        button_size = min(
-            preferred_button, max(1, action_available // 4),
-            max(1, (height - 3 * padding) // 2))
-        panel_w = min(max_panel_width, max(
-            2 * padding + 4 * button_size + 3 * gap,
-            2 * padding + min(timeline_min, max_panel_width - 2 * padding)))
+        panel_w = min(max_panel_width, _scaled(TIMELINE_PREFERRED_WIDTH_DIP, scale))
+        available = panel_w - 2 * padding - (count - 1) * gap
+        button_size = max(1, min(preferred_button, available // count, height // 3))
     else:
-        button_size = min(preferred_button, max(1, height - 2 * padding))
-        fixed_width = 2 * padding + 4 * button_size + 4 * gap
-        timeline_width = min(timeline_preferred,
-                             max(timeline_min, max_panel_width - fixed_width))
-        panel_w = min(max_panel_width, fixed_width + timeline_width)
+        panel_w = min(max_panel_width, fixed_width + _scaled(TIMELINE_PREFERRED_WIDTH_DIP, scale))
+        button_size = max(1, min(preferred_button, height - 2 * padding))
 
     center_x = (visible_left + visible_right) // 2
     panel_x = min(max(inset, center_x - panel_w // 2),
@@ -174,37 +177,37 @@ def layout_animation_controls(object_id, object_rect, canvas_size, scale=1.0):
     else:
         panel_y = visible_bottom - height - _scaled(PANEL_GAP_DIP, scale)
     panel_y = min(max(inset, panel_y), max(inset, canvas_h - inset - height))
+    # Keep active Cancel targets reachable without moving the cards.
+    obstacles = [(y, y + h) for x, y, w, h in cancel_rects
+                 if x < panel_x + panel_w and x + w > panel_x]
+    if obstacles:
+        candidates = [panel_y]
+        for top, bottom in obstacles:
+            candidates.extend((top - height - gap, bottom + gap))
+        panel_y = min(
+            (y for y in candidates if inset <= y <= canvas_h - inset - height
+             and all(y + height <= top or y >= bottom for top, bottom in obstacles)),
+            key=lambda y: abs(y - panel_y), default=panel_y)
     panel = Rect(panel_x, panel_y, panel_w, height)
 
-    cursor = panel_x + padding
+    control_y = panel_y + (padding if use_compact else (height - button_size) // 2)
     buttons = []
-    position_rect = None
-    if use_compact:
-        control_y = panel_y + padding
-        for name in CONTROL_NAMES[:3]:
-            buttons.append(ControlButton(
-                name, Rect(cursor, control_y, button_size, button_size)))
-            cursor += button_size + gap
-        buttons.append(ControlButton(
-            "hide", Rect(panel.right - padding - button_size, control_y,
-                         button_size, button_size)))
-        timeline_y = control_y + button_size + padding
-        timeline_height = max(1, panel.bottom - padding - timeline_y)
-        timeline_rect = Rect(panel.x + padding, timeline_y,
-                             max(2, panel.width - 2 * padding), timeline_height)
-    else:
-        control_y = panel_y + max(0, (height - button_size) // 2)
-        for name in CONTROL_NAMES[:3]:
-            buttons.append(ControlButton(
-                name, Rect(cursor, control_y, button_size, button_size)))
-            cursor += button_size + gap
-        hide_x = panel.right - padding - button_size
-        timeline_rect = Rect(cursor, control_y, max(2, hide_x - gap - cursor),
-                             button_size)
-        buttons.append(ControlButton(
-            "hide", Rect(hide_x, control_y, button_size, button_size)))
+    for index, name in enumerate(CONTROL_NAMES):
+        if index < 4:
+            x = panel.x + padding + index * (button_size + gap)
+        else:
+            x = panel.right - padding - (count - index) * (button_size + gap) + gap
+        buttons.append(ControlButton(name, Rect(x, control_y, button_size, button_size)))
 
-    label_height = max(1, min(_scaled(13, scale), timeline_rect.height - 2))
+    if use_compact:
+        timeline_y = control_y + button_size + gap
+        timeline_rect = Rect(panel.x + padding, timeline_y,
+                             max(2, panel.width - 2 * padding),
+                             max(1, panel.bottom - padding - timeline_y))
+    else:
+        start = buttons[3].rect.right + gap
+        timeline_rect = Rect(start, control_y, buttons[4].rect.x - gap - start, button_size)
+    label_height = max(1, timeline_rect.height - _scaled(10, scale))
     track_y = timeline_rect.y + label_height
     track_height = max(2, timeline_rect.bottom - track_y)
     track_inset = min(_scaled(5, scale), max(0, (timeline_rect.width - 2) // 4))
@@ -222,7 +225,7 @@ def layout_animation_controls(object_id, object_rect, canvas_size, scale=1.0):
     ab = min(canvas_h, panel.bottom + activation_padding)
     return AnimationControlLayout(
         str(object_id), panel, Rect(ax, ay, ar - ax, ab - ay),
-        tuple(buttons), position_rect, timeline_rect, timeline_track, use_compact)
+        tuple(buttons), None, timeline_rect, timeline_track, use_compact)
 
 
 class AnimationControlState:
@@ -231,6 +234,7 @@ class AnimationControlState:
     def __init__(self, clock):
         self._clock = clock
         self.target_id = None
+        self.pinned = False
         self.opacity = 0.0
         self.visible_goal = False
         self.last_update = float(clock())
